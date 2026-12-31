@@ -102,3 +102,37 @@ invents a rule. Each item is a candidate for a spec amendment.
     the game's sender field and UnitName report them — no case folding,
     no realm normalization. Self-consistent within a client, which is
     all v0.1's local data requires.
+
+19. **Ride offers paging (UI fix, PR #1 follow-up).** In the redesigned
+    layout only four offer rows fit above the bottom panel; rows five
+    and six rendered behind it, visible in the file's own coordinates.
+    The list now pages at four with prev/next controls in the offer
+    header and an "N offers · p/q" count when more than one page
+    exists. The request queue pages the same way at two per page with
+    a page label, so the status count and the reachable rows agree.
+
+20. **Drive layout reflow (UI fix).** The destination grid's fourth
+    row overlapped the fare controls, and the request-queue panel
+    covered the fare boxes' lower half. Drive now uses a compact
+    destination grid (smaller cards, tighter pitch), and both side
+    panels end exactly at the queue panel's top edge. No element is
+    drawn underneath another panel.
+
+21. **Drive class gate (UI fix).** Characters who are neither warlock
+    nor mage get an inert Drive panel: service/destination buttons,
+    availability, Save, and the fare boxes are disabled, and the save
+    and availability actions refuse with a printed reason. A listing
+    the character cannot perform must not be advertiseable. UI-level
+    only; State and the protocol are unchanged.
+
+22. **Backdrop repaint caching (UI fix).** StyleButton, the
+    destination grids, and the offer rows repaint their backdrops
+    only when their visual state actually changes, instead of on
+    every Refresh.
+
+23. **Fare normalization; frame position (UI fix).** Saving an offer
+    rewrites the fare boxes normalized (150 silver becomes 1 gold
+    50 silver in the boxes; the stored fare was already correct).
+    Frame position is deliberately NOT persisted: SPEC 8.1 fixes the
+    PortalPoolDB shape, so remembering the window position is a spec
+    change, not a UI fix.
