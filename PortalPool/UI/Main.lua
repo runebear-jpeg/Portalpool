@@ -1,64 +1,167 @@
 -- PortalPool -- UI/Main.lua
--- One window, two panels: Ride (find and book) and Drive (offer and manage).
--- Plain and working beats pretty (v0.1). The UI reads state through Core and
--- Net only, and orders offers exclusively through Net/Rank.lua (SPEC 6.1,
--- 9.1). No ranking, pricing, or filtering logic lives here beyond the
--- rider's own view choices (SPEC 6.5) and their own blocklist (SPEC 8.1).
+-- Native two-panel UI for the Ride and Drive workflows.
+-- All offer ordering and booking state remain in Core and Net.
 
 local _, PP = ...
 
 PP.UI = {}
 local UI = PP.UI
+local unpack = table.unpack or unpack
 
 UI.state = {
   tab = "RIDE",
   rideService = "SUMMON",
   rideDest = "stormwind",
-  driveService = nil, -- set from class in Create
+  driveService = nil,
   driveDest = nil,
   selectedOfferKey = nil,
 }
 
 local frame, ridePanel, drivePanel
 local rideDestButtons, driveDestButtons = {}, {}
-local rideRows, driveRows = {}, {}
-local shownOffers, shownIncoming = {}, {}
-local rideStatus, driveStatus, driveNote, offerSummary
+local rideRows = {}
+local incomingRows = {}
+local shownOffers = {}
+local shownIncoming = {}
+local rideStatus, rideActionStatus
 local requestBtn, cancelBtn, arrivalBtn, blockBtn
 local ratingRow
 local fareGold, fareSilver, fareCopper
+local offerSummary, driveStatus, driveNote
+local rideTabBtn, driveTabBtn
+local sidebarRole, sidebarStatus
+
+local COLORS = {
+  bg = { 0.055, 0.065, 0.075, 0.98 },
+  sidebar = { 0.045, 0.052, 0.062, 1 },
+  panel = { 0.075, 0.088, 0.102, 1 },
+  panel2 = { 0.095, 0.112, 0.128, 1 },
+  line = { 0.16, 0.19, 0.22, 1 },
+  accent = { 0.36, 0.78, 0.92, 1 },
+  accentDark = { 0.16, 0.50, 0.64, 1 },
+  gold = { 0.94, 0.72, 0.28, 1 },
+  green = { 0.32, 0.78, 0.52, 1 },
+  red = { 0.88, 0.36, 0.36, 1 },
+  text = { 0.94, 0.96, 0.98, 1 },
+  muted = { 0.60, 0.64, 0.68, 1 },
+  faint = { 0.38, 0.42, 0.46, 1 },
+}
 
 local function OfferKey(offer)
   return offer.provider .. "|" .. offer.service .. "|" .. offer.dest
 end
 
-local function MakeLabel(parent, text, x, y, template)
-  local fs = parent:CreateFontString(nil, "OVERLAY", template or "GameFontNormal")
+local function SetBackdropColor(target, color)
+  if target.SetBackdropColor then
+    target:SetBackdropColor(unpack(color))
+  end
+end
+
+local function MakeBackdrop(parent, inset, color)
+  if parent.SetBackdrop then
+    parent:SetBackdrop({
+      bgFile = "Interface\\Buttons\\WHITE8X8",
+      edgeFile = "Interface\\Buttons\\WHITE8X8",
+      tile = false,
+      tileSize = 1,
+      edgeSize = 1,
+      insets = { left = inset, right = inset, top = inset, bottom = inset },
+    })
+  end
+  SetBackdropColor(parent, color or COLORS.panel)
+  if parent.SetBackdropBorderColor then
+    parent:SetBackdropBorderColor(unpack(COLORS.line))
+  end
+end
+
+local function MakeText(parent, text, size, x, y, width, justify)
+  local font = "GameFontNormal"
+  if size == "small" then font = "GameFontNormalSmall" end
+  if size == "large" then font = "GameFontNormalLarge" end
+  local fs = parent:CreateFontString(nil, "OVERLAY", font)
   fs:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+  if width then fs:SetWidth(width) end
+  fs:SetJustifyH(justify or "LEFT")
   fs:SetText(text)
   return fs
 end
 
-local function MakeButton(parent, text, w, x, y, onClick)
-  local btn = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
-  btn:SetSize(w, 22)
-  btn:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
-  btn:SetText(text)
-  if onClick then
-    btn:SetScript("OnClick", onClick)
+local function StyleButton(btn, accent)
+  MakeBackdrop(btn, 0, accent and COLORS.accentDark or COLORS.panel2)
+  if btn.SetBackdropBorderColor then
+    btn:SetBackdropBorderColor(unpack(accent and COLORS.accent or COLORS.line))
   end
+  btn:SetHighlightTexture("Interface\\Buttons\\WHITE8X8")
+  local highlight = btn:GetHighlightTexture()
+  if highlight then
+    highlight:SetVertexColor(unpack(accent and COLORS.accent or COLORS.muted))
+    highlight:SetAlpha(0.16)
+  end
+end
+
+local function MakeButton(parent, text, w, h, x, y, onClick, accent)
+  local btn = CreateFrame("Button", nil, parent, "BackdropTemplate")
+  btn:SetSize(w, h)
+  btn:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+  StyleButton(btn, accent)
+  local label = btn:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  label:SetPoint("CENTER", 0, 0)
+  label:SetText(text)
+  btn.label = label
+  if onClick then btn:SetScript("OnClick", onClick) end
   return btn
 end
 
-local function MakeDestGrid(parent, x0, y0, onPick)
+local function SetButtonSelected(btn, selected)
+  StyleButton(btn, selected)
+  if btn.label then
+    btn.label:SetTextColor(unpack(selected and COLORS.text or COLORS.muted))
+  end
+end
+
+local function MakeSegment(parent, labels, x, y, w, h, onPick)
   local buttons = {}
+  local gap = 6
+  local bw = (w - gap * (#labels - 1)) / #labels
+  for i, item in ipairs(labels) do
+    local btn = MakeButton(parent, item.label, bw, h, x + (i - 1) * (bw + gap), y, function()
+      onPick(item.id)
+    end)
+    btn.itemId = item.id
+    buttons[item.id] = btn
+  end
+  return buttons
+end
+
+local function PaintSegment(buttons, selectedId)
+  for id, btn in pairs(buttons) do
+    SetButtonSelected(btn, id == selectedId)
+  end
+end
+
+local function MakeDestinationGrid(parent, x, y, onPick)
+  local buttons = {}
+  local cardW, cardH = 106, 42
   for i, place in ipairs(PP.Places) do
-    local col = (i - 1) % 2
-    local row = math.floor((i - 1) / 2)
-    local btn = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
-    btn:SetSize(118, 18)
-    btn:SetPoint("TOPLEFT", parent, "TOPLEFT", x0 + col * 124, y0 - row * 20)
+    local col = (i - 1) % 3
+    local row = math.floor((i - 1) / 3)
+    local btn = CreateFrame("Button", nil, parent, "BackdropTemplate")
+    btn:SetSize(cardW, cardH)
+    btn:SetPoint("TOPLEFT", parent, "TOPLEFT", x + col * 112, y - row * 48)
+    MakeBackdrop(btn, 0, COLORS.panel2)
     btn.placeId = place.id
+
+    local name = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    name:SetPoint("TOPLEFT", btn, "TOPLEFT", 8, -7)
+    name:SetWidth(cardW - 16)
+    name:SetJustifyH("LEFT")
+    name:SetText(place.name)
+
+    local faction = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    faction:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 8, 6)
+    faction:SetText(place.faction)
+    faction:SetTextColor(unpack(COLORS.faint))
+
     btn:SetScript("OnClick", function(self)
       onPick(self.placeId)
     end)
@@ -67,11 +170,29 @@ local function MakeDestGrid(parent, x0, y0, onPick)
   return buttons
 end
 
-local function PaintDestGrid(buttons, selectedId)
+local function PaintDestinationGrid(buttons, selectedId)
   for id, btn in pairs(buttons) do
-    local place = PP.PlacesById[id]
-    btn:SetText((id == selectedId and "> " or "") .. place.name)
+    local selected = id == selectedId
+    MakeBackdrop(btn, 0, selected and COLORS.accentDark or COLORS.panel2)
+    if btn.SetBackdropBorderColor then
+      btn:SetBackdropBorderColor(unpack(selected and COLORS.accent or COLORS.line))
+    end
   end
+end
+
+local function MakeFareBox(parent, x, y, w)
+  local box = CreateFrame("EditBox", nil, parent, "BackdropTemplate")
+  box:SetSize(w, 36)
+  box:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
+  MakeBackdrop(box, 8, COLORS.panel)
+  box:SetFontObject("GameFontNormalLarge")
+  box:SetTextInsets(8, 8, 0, 0)
+  box:SetNumeric(true)
+  box:SetAutoFocus(false)
+  box:SetText("0")
+  box:SetJustifyH("CENTER")
+  box:SetCursorPosition(0)
+  return box
 end
 
 -- ---------------------------------------------------------------------------
@@ -82,186 +203,218 @@ local function BuildRidePanel()
   ridePanel = CreateFrame("Frame", nil, frame)
   ridePanel:SetAllPoints(frame)
 
-  MakeLabel(ridePanel, "Destination", 16, -64)
-  rideDestButtons = MakeDestGrid(ridePanel, 16, -82, function(id)
+  MakeText(ridePanel, "DESTINATION", "small", 190, -72, 160)
+  rideDestButtons = MakeDestinationGrid(ridePanel, 190, -96, function(id)
     UI.state.rideDest = id
     UI.state.selectedOfferKey = nil
     UI.Refresh()
   end)
 
-  MakeLabel(ridePanel, "Service", 280, -64)
-  MakeButton(ridePanel, "Summon", 90, 280, -82, function()
-    UI.state.rideService = "SUMMON"
+  MakeText(ridePanel, "SERVICE", "small", 536, -72, 130)
+  local rideServices = {
+    { id = "SUMMON", label = "Summon" },
+    { id = "PORTAL", label = "Portal" },
+  }
+  local rideServiceButtons = MakeSegment(ridePanel, rideServices, 536, -96, 156, 38, function(id)
+    UI.state.rideService = id
     UI.state.selectedOfferKey = nil
     UI.Refresh()
   end)
-  MakeButton(ridePanel, "Portal", 90, 376, -82, function()
-    UI.state.rideService = "PORTAL"
-    UI.state.selectedOfferKey = nil
-    UI.Refresh()
-  end)
-  MakeLabel(ridePanel, "Offers, best first", 280, -112, "GameFontNormalSmall")
+  ridePanel.rideServiceButtons = rideServiceButtons
 
-  for i = 1, 8 do
-    local btn = CreateFrame("Button", nil, ridePanel)
-    btn:SetSize(272, 18)
-    btn:SetPoint("TOPLEFT", ridePanel, "TOPLEFT", 272, -128 - (i - 1) * 20)
-    local fs = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    fs:SetPoint("LEFT", btn, "LEFT", 2, 0)
-    fs:SetJustifyH("LEFT")
-    btn.text = fs
-    btn.rowIndex = i
-    btn:SetScript("OnClick", function(self)
+  MakeText(ridePanel, "AVAILABLE PROVIDERS", "small", 536, -154, 156)
+  local offerHead = CreateFrame("Frame", nil, ridePanel, "BackdropTemplate")
+  offerHead:SetSize(156, 22)
+  offerHead:SetPoint("TOPLEFT", ridePanel, "TOPLEFT", 536, -176)
+  MakeBackdrop(offerHead, 0, COLORS.panel)
+  offerHead.count = MakeText(offerHead, "0 offers", "small", 8, -5, 140)
+  offerHead.count:SetTextColor(unpack(COLORS.muted))
+
+  for i = 1, 6 do
+    local row = CreateFrame("Button", nil, ridePanel, "BackdropTemplate")
+    row:SetSize(156, 46)
+    row:SetPoint("TOPLEFT", ridePanel, "TOPLEFT", 536, -202 - (i - 1) * 52)
+    MakeBackdrop(row, 0, COLORS.panel2)
+    row.provider = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    row.provider:SetPoint("TOPLEFT", row, "TOPLEFT", 8, -7)
+    row.provider:SetWidth(140)
+    row.provider:SetJustifyH("LEFT")
+    row.detail = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    row.detail:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 8, 7)
+    row.detail:SetWidth(140)
+    row.detail:SetJustifyH("LEFT")
+    row.detail:SetTextColor(unpack(COLORS.muted))
+    row.rowIndex = i
+    row:SetScript("OnClick", function(self)
       local offer = shownOffers[self.rowIndex]
       if offer then
         UI.state.selectedOfferKey = OfferKey(offer)
         UI.Refresh()
       end
     end)
-    rideRows[i] = btn
+    rideRows[i] = row
   end
+  ridePanel.offerHead = offerHead
 
-  rideStatus = MakeLabel(ridePanel, "", 16, -292, "GameFontHighlight")
-  rideStatus:SetWidth(528)
+  local bottom = CreateFrame("Frame", nil, ridePanel, "BackdropTemplate")
+  bottom:SetSize(502, 108)
+  bottom:SetPoint("BOTTOMLEFT", ridePanel, "BOTTOMLEFT", 190, 18)
+  MakeBackdrop(bottom, 0, COLORS.panel)
 
-  requestBtn = MakeButton(ridePanel, "Request ride", 110, 16, -318, function()
+  rideStatus = MakeText(bottom, "", "small", 14, -12, 474)
+  rideStatus:SetTextColor(unpack(COLORS.text))
+  rideActionStatus = MakeText(bottom, "", "small", 14, -32, 474)
+  rideActionStatus:SetTextColor(unpack(COLORS.muted))
+
+  requestBtn = MakeButton(bottom, "Request ride", 118, 32, 14, 62, function()
     for _, offer in ipairs(shownOffers) do
       if OfferKey(offer) == UI.state.selectedOfferKey then
         PP.Booking.Request(offer)
         return
       end
     end
-  end)
-  cancelBtn = MakeButton(ridePanel, "Cancel ride", 110, 132, -318, function()
+  end, true)
+  cancelBtn = MakeButton(bottom, "Cancel", 92, 32, 138, 62, function()
     PP.Booking.CancelMine(1)
   end)
-  arrivalBtn = MakeButton(ridePanel, "Confirm arrival", 130, 248, -318, function()
+  arrivalBtn = MakeButton(bottom, "Confirm arrival", 126, 32, 236, 62, function()
     PP.Booking.ConfirmArrival()
-  end)
-  blockBtn = MakeButton(ridePanel, "Block", 70, 384, -318, function()
+  end, true)
+  blockBtn = MakeButton(bottom, "Block", 78, 32, 368, 62, function()
     for _, offer in ipairs(shownOffers) do
       if OfferKey(offer) == UI.state.selectedOfferKey then
         PP.State.Block(offer.provider)
         UI.state.selectedOfferKey = nil
-        PP.Print(offer.provider .. " blocked in your list only. /pp unblock " .. offer.provider .. " undoes it.")
+        PP.Print(offer.provider .. " blocked in your list only.")
         UI.Refresh()
         return
       end
     end
   end)
 
-  ratingRow = CreateFrame("Frame", nil, ridePanel)
-  ratingRow:SetSize(528, 22)
-  ratingRow:SetPoint("TOPLEFT", ridePanel, "TOPLEFT", 16, -352)
-  local label = ratingRow:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-  label:SetPoint("LEFT", ratingRow, "LEFT", 0, 0)
-  label:SetText("Rate your last ride:")
+  ratingRow = CreateFrame("Frame", nil, bottom)
+  ratingRow:SetSize(474, 28)
+  ratingRow:SetPoint("BOTTOMLEFT", bottom, "BOTTOMLEFT", 14, 1)
+  local ratingLabel = MakeText(ratingRow, "Rate ride", "small", 0, -8, 80)
+  ratingLabel:SetTextColor(unpack(COLORS.muted))
   for star = 1, 5 do
-    local btn = CreateFrame("Button", nil, ratingRow, "UIPanelButtonTemplate")
-    btn:SetSize(30, 22)
-    btn:SetPoint("LEFT", ratingRow, "LEFT", 140 + (star - 1) * 36, 0)
-    btn:SetText(tostring(star))
-    btn.starValue = star
-    btn:SetScript("OnClick", function(self)
-      PP.Booking.RateLast(self.starValue)
+    local btn = MakeButton(ratingRow, tostring(star), 30, 24, 82 + (star - 1) * 34, 2, function()
+      PP.Booking.RateLast(star)
     end)
+    btn.starValue = star
   end
+  ridePanel.bottom = bottom
 end
 
 local function BuildDrivePanel()
   drivePanel = CreateFrame("Frame", nil, frame)
   drivePanel:SetAllPoints(frame)
 
-  driveNote = MakeLabel(drivePanel, "", 16, -64, "GameFontHighlightSmall")
-  driveNote:SetWidth(528)
+  local left = CreateFrame("Frame", nil, drivePanel, "BackdropTemplate")
+  left:SetSize(332, 378)
+  left:SetPoint("TOPLEFT", drivePanel, "TOPLEFT", 190, -72)
+  MakeBackdrop(left, 0, COLORS.panel)
 
-  MakeLabel(drivePanel, "Service", 16, -86)
-  MakeButton(drivePanel, "Summon", 90, 16, -104, function()
-    UI.state.driveService = "SUMMON"
+  driveNote = MakeText(left, "", "small", 16, -12, 300)
+  driveNote:SetTextColor(unpack(COLORS.muted))
+
+  MakeText(left, "SERVICE", "small", 16, -50, 130)
+  local driveServiceButtons = MakeSegment(left, {
+    { id = "SUMMON", label = "Summon" },
+    { id = "PORTAL", label = "Portal" },
+  }, 16, -72, 300, 38, function(id)
+    UI.state.driveService = id
     UI.Refresh()
   end)
-  MakeButton(drivePanel, "Portal", 90, 112, -104, function()
-    UI.state.driveService = "PORTAL"
-    UI.Refresh()
-  end)
+  drivePanel.driveServiceButtons = driveServiceButtons
 
-  MakeLabel(drivePanel, "Destination", 16, -136)
-  driveDestButtons = MakeDestGrid(drivePanel, 16, -154, function(id)
+  MakeText(left, "DESTINATION", "small", 16, -126, 300)
+  driveDestButtons = MakeDestinationGrid(left, 16, -150, function(id)
     UI.state.driveDest = id
     UI.Refresh()
   end)
 
-  MakeLabel(drivePanel, "Fare (gold / silver / copper)", 280, -136)
-  local function MakeFareBox(x)
-    local box = CreateFrame("EditBox", nil, drivePanel, "InputBoxTemplate")
-    box:SetSize(52, 20)
-    box:SetPoint("TOPLEFT", drivePanel, "TOPLEFT", x, -156)
-    box:SetNumeric(true)
-    box:SetAutoFocus(false)
-    box:SetText("0")
-    return box
-  end
-  fareGold = MakeFareBox(280)
-  fareSilver = MakeFareBox(340)
-  fareCopper = MakeFareBox(400)
-  MakeButton(drivePanel, "Save offer", 110, 280, -184, function()
-    UI.SaveOfferFromPanel()
-  end)
-  offerSummary = MakeLabel(drivePanel, "", 280, -216, "GameFontHighlightSmall")
-  offerSummary:SetWidth(264)
+  MakeText(left, "FARE", "small", 16, -306, 300)
+  fareGold = MakeFareBox(left, 16, -328, 92)
+  fareSilver = MakeFareBox(left, 116, -328, 92)
+  fareCopper = MakeFareBox(left, 216, -328, 92)
 
-  MakeLabel(drivePanel, "Availability", 280, -252)
-  MakeButton(drivePanel, "Open", 76, 280, -270, function()
+  local unitGold = MakeText(left, "GOLD", "small", 16, -364, 92)
+  unitGold:SetJustifyH("CENTER")
+  unitGold:SetTextColor(unpack(COLORS.faint))
+  local unitSilver = MakeText(left, "SILVER", "small", 116, -364, 92)
+  unitSilver:SetJustifyH("CENTER")
+  unitSilver:SetTextColor(unpack(COLORS.faint))
+  local unitCopper = MakeText(left, "COPPER", "small", 216, -364, 92)
+  unitCopper:SetJustifyH("CENTER")
+  unitCopper:SetTextColor(unpack(COLORS.faint))
+
+  local right = CreateFrame("Frame", nil, drivePanel, "BackdropTemplate")
+  right:SetSize(168, 378)
+  right:SetPoint("TOPLEFT", drivePanel, "TOPLEFT", 536, -72)
+  MakeBackdrop(right, 0, COLORS.panel)
+
+  MakeText(right, "OFFER", "small", 14, -12, 140)
+  local saveBtn = MakeButton(right, "Save offer", 140, 34, 14, -34, function()
+    UI.SaveOfferFromPanel()
+  end, true)
+  right.saveBtn = saveBtn
+
+  offerSummary = MakeText(right, "", "small", 14, -82, 140)
+  offerSummary:SetTextColor(unpack(COLORS.muted))
+
+  MakeText(right, "AVAILABILITY", "small", 14, -172, 140)
+  local availability = {}
+  availability.OPEN = MakeButton(right, "Open", 140, 34, 14, -194, function()
     UI.SetAvailability("OPEN")
-  end)
-  MakeButton(drivePanel, "Busy", 76, 362, -270, function()
+  end, true)
+  availability.BUSY = MakeButton(right, "Busy", 140, 34, 14, -234, function()
     UI.SetAvailability("BUSY")
   end)
-  MakeButton(drivePanel, "Closed", 76, 444, -270, function()
+  availability.CLOSED = MakeButton(right, "Closed", 140, 34, 14, -274, function()
     UI.SetAvailability("CLOSED")
   end)
+  drivePanel.availability = availability
 
-  MakeLabel(drivePanel, "Requests and active rides", 16, -306)
-  for i = 1, 3 do
-    local row = CreateFrame("Frame", nil, drivePanel)
-    row:SetSize(528, 42)
-    row:SetPoint("TOPLEFT", drivePanel, "TOPLEFT", 16, -324 - (i - 1) * 46)
-    local fs = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    fs:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
-    fs:SetJustifyH("LEFT")
-    row.text = fs
+  driveStatus = MakeText(right, "No requests right now.", "small", 14, -324, 140)
+  driveStatus:SetTextColor(unpack(COLORS.muted))
+
+  local incoming = CreateFrame("Frame", nil, drivePanel, "BackdropTemplate")
+  incoming:SetSize(502, 108)
+  incoming:SetPoint("BOTTOMLEFT", drivePanel, "BOTTOMLEFT", 190, 18)
+  MakeBackdrop(incoming, 0, COLORS.panel)
+  MakeText(incoming, "REQUEST QUEUE", "small", 14, -10, 180)
+
+  for i = 1, 2 do
+    local row = CreateFrame("Frame", nil, incoming, "BackdropTemplate")
+    row:SetSize(474, 37)
+    row:SetPoint("TOPLEFT", incoming, "TOPLEFT", 14, -32 - (i - 1) * 41)
+    MakeBackdrop(row, 0, COLORS.panel2)
+
+    row.text = MakeText(row, "", "small", 8, -11, 258)
+    row.accept = MakeButton(row, "Accept", 54, 25, 270, 6, function()
+      local inc = shownIncoming[row.rowIndex]
+      if inc then PP.Booking.Accept(inc.id) end
+    end, true)
+    row.decline = MakeButton(row, "Decline", 54, 25, 328, 6, function()
+      local inc = shownIncoming[row.rowIndex]
+      if inc then PP.Booking.Decline(inc.id) end
+    end)
+    row.invite = MakeButton(row, "Invite", 54, 25, 386, 6, function()
+      local inc = shownIncoming[row.rowIndex]
+      if inc then PP.Booking.InviteRider(inc.id) end
+    end)
     row.rowIndex = i
-    local function RowButton(text, x, action)
-      local btn = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-      btn:SetSize(72, 18)
-      btn:SetPoint("TOPLEFT", row, "TOPLEFT", x, -20)
-      btn:SetText(text)
-      btn:SetScript("OnClick", function()
-        local ride = shownIncoming[row.rowIndex]
-        if ride then
-          action(ride)
-        end
-      end)
-      return btn
-    end
-    row.accept = RowButton("Accept", 0, function(ride) PP.Booking.Accept(ride.id) end)
-    row.decline = RowButton("Decline", 76, function(ride) PP.Booking.Decline(ride.id) end)
-    row.invite = RowButton("Invite", 152, function(ride) PP.Booking.InviteRider(ride.id) end)
-    row.casting = RowButton("Casting", 228, function(ride) PP.Booking.SendStage(ride.id, "CASTING") end)
-    row.ready = RowButton("Ready", 304, function(ride) PP.Booking.SendStage(ride.id, "READY") end)
-    row.cancel = RowButton("Cancel", 380, function(ride) PP.Booking.CancelIncoming(ride.id, 3) end)
-    driveRows[i] = row
+    incomingRows[i] = row
   end
-
-  driveStatus = MakeLabel(drivePanel, "", 16, -428, "GameFontHighlightSmall")
+  drivePanel.incoming = incoming
 end
 
 function UI.Create()
-  if frame then
-    return
-  end
+  if frame then return end
+
   frame = CreateFrame("Frame", "PortalPoolFrame", UIParent, "BackdropTemplate")
-  frame:SetSize(560, 460)
+  frame:SetSize(720, 530)
   frame:SetPoint("CENTER")
   frame:SetMovable(true)
   frame:EnableMouse(true)
@@ -272,35 +425,56 @@ function UI.Create()
   frame:SetScript("OnDragStop", function(self)
     self:StopMovingOrSizing()
   end)
-  frame:SetBackdrop({
-    bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
-    edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-    tile = true, tileSize = 32, edgeSize = 16,
-    insets = { left = 4, right = 4, top = 4, bottom = 4 },
-  })
-  frame:SetBackdropColor(0, 0, 0, 0.9)
+  MakeBackdrop(frame, 0, COLORS.bg)
+  if frame.SetBackdropBorderColor then
+    frame:SetBackdropBorderColor(unpack(COLORS.line))
+  end
   if UISpecialFrames and tinsert then
     tinsert(UISpecialFrames, "PortalPoolFrame")
   end
 
+  local accent = frame:CreateTexture(nil, "ARTWORK")
+  accent:SetSize(720, 3)
+  accent:SetPoint("TOP", frame, "TOP", 0, 0)
+  accent:SetColorTexture(unpack(COLORS.accent))
+
   local title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-  title:SetPoint("TOP", frame, "TOP", 0, -10)
-  title:SetText("PortalPool")
+  title:SetPoint("TOPLEFT", frame, "TOPLEFT", 18, -18)
+  title:SetText("PORTALPOOL")
+  title:SetTextColor(unpack(COLORS.text))
 
   local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
   close:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -2, -2)
 
-  MakeButton(frame, "Ride", 90, 16, -34, function()
+  local sidebar = CreateFrame("Frame", nil, frame, "BackdropTemplate")
+  sidebar:SetSize(154, 474)
+  sidebar:SetPoint("TOPLEFT", frame, "TOPLEFT", 18, -38)
+  MakeBackdrop(sidebar, 0, COLORS.sidebar)
+
+  MakeText(sidebar, "BOOKING", "small", 14, -14, 126)
+  rideTabBtn = MakeButton(sidebar, "Ride", 126, 42, 14, -42, function()
     UI.Show("RIDE")
-  end)
-  MakeButton(frame, "Drive", 90, 112, -34, function()
+  end, true)
+  driveTabBtn = MakeButton(sidebar, "Drive", 126, 42, 14, -90, function()
     UI.Show("DRIVE")
   end)
+
+  local divider = sidebar:CreateTexture(nil, "ARTWORK")
+  divider:SetSize(126, 1)
+  divider:SetPoint("TOPLEFT", sidebar, "TOPLEFT", 14, -146)
+  divider:SetColorTexture(unpack(COLORS.line))
+
+  MakeText(sidebar, "CHARACTER", "small", 14, -162, 126)
+  sidebarRole = MakeText(sidebar, "Rider", "small", 14, -188, 126)
+  sidebarRole:SetTextColor(unpack(COLORS.text))
+
+  MakeText(sidebar, "ACTIVITY", "small", 14, -222, 126)
+  sidebarStatus = MakeText(sidebar, "Idle", "small", 14, -248, 126)
+  sidebarStatus:SetTextColor(unpack(COLORS.muted))
 
   BuildRidePanel()
   BuildDrivePanel()
 
-  -- Defaults from class and saved offer.
   local _, class = UnitClass("player")
   if class == "WARLOCK" then
     UI.state.driveService = "SUMMON"
@@ -309,9 +483,8 @@ function UI.Create()
   end
   local mine = PP.DB.myOffer
   UI.state.driveDest = mine.dest or "stormwind"
-  if mine.service then
-    UI.state.driveService = mine.service
-  end
+  if mine.service then UI.state.driveService = mine.service end
+
   fareGold:SetText(tostring(math.floor((mine.fare or 0) / 10000)))
   fareSilver:SetText(tostring(math.floor(((mine.fare or 0) % 10000) / 100)))
   fareCopper:SetText(tostring((mine.fare or 0) % 100))
@@ -327,18 +500,14 @@ end
 
 function UI.SaveOfferFromPanel()
   if not UI.state.driveService or not UI.state.driveDest then
-    PP.Print("pick a service and a destination first.")
+    PP.Print("Pick a service and a destination first.")
     return
   end
-  -- Denominations are summed as typed; the total is the fare. Nothing is
-  -- clamped to a minimum and nothing is rewritten afterwards (T3).
   local g = tonumber(fareGold:GetText()) or 0
   local s = tonumber(fareSilver:GetText()) or 0
   local c = tonumber(fareCopper:GetText()) or 0
   local fare = math.floor(g) * 10000 + math.floor(s) * 100 + math.floor(c)
-  if fare < 0 then
-    fare = 0
-  end
+  if fare < 0 then fare = 0 end
   PP.State.SetOffer(UI.state.driveService, UI.state.driveDest, fare)
   PP.Print("offer saved: " .. string.lower(UI.state.driveService) .. " to "
     .. PP.PlacesById[UI.state.driveDest].name .. " for " .. PP.FormatMoney(fare) .. ".")
@@ -351,25 +520,21 @@ end
 function UI.SetAvailability(state)
   local mine = PP.DB.myOffer
   if state ~= "CLOSED" and (not mine.service or not mine.dest) then
-    PP.Print("save an offer first, then set availability.")
+    PP.Print("Save an offer first, then set availability.")
     return
   end
-  if state == "CLOSED" then
-    PP.Discovery.Withdraw()
-  end
+  if state == "CLOSED" then PP.Discovery.Withdraw() end
   PP.State.SetOfferState(state)
-  if state == "OPEN" or state == "BUSY" then
-    PP.Discovery.Advertise()
-  end
+  if state == "OPEN" or state == "BUSY" then PP.Discovery.Advertise() end
   UI.Refresh()
 end
 
 function UI.Show(tab)
   UI.state.tab = tab or UI.state.tab
-  if not frame then
-    return
-  end
+  if not frame then return end
   frame:Show()
+  SetButtonSelected(rideTabBtn, UI.state.tab == "RIDE")
+  SetButtonSelected(driveTabBtn, UI.state.tab == "DRIVE")
   if UI.state.tab == "DRIVE" then
     ridePanel:Hide()
     drivePanel:Show()
@@ -381,55 +546,56 @@ function UI.Show(tab)
 end
 
 function UI.Toggle()
-  if not frame then
-    return
-  end
-  if frame:IsShown() then
-    frame:Hide()
-  else
-    UI.Show(UI.state.tab)
-  end
+  if not frame then return end
+  if frame:IsShown() then frame:Hide()
+  else UI.Show(UI.state.tab) end
 end
 
 -- ---------------------------------------------------------------------------
--- Refresh: repaint both panels from current state. Safe to call any time
--- after Create; network modules call it whenever data changes.
+-- Refresh
 -- ---------------------------------------------------------------------------
 
 function UI.Refresh()
-  if not frame then
-    return
-  end
-  PaintDestGrid(rideDestButtons, UI.state.rideDest)
-  PaintDestGrid(driveDestButtons, UI.state.driveDest)
+  if not frame then return end
+  PaintDestinationGrid(rideDestButtons, UI.state.rideDest)
+  PaintSegment(ridePanel.rideServiceButtons, UI.state.rideService)
+  PaintDestinationGrid(driveDestButtons, UI.state.driveDest)
+  PaintSegment(drivePanel.driveServiceButtons, UI.state.driveService)
 
-  -- Ride panel: offers, ordered by Rank.lua and nothing else.
+  local _, class = UnitClass("player")
+  if class == "WARLOCK" then
+    sidebarRole:SetText("Summoner")
+  elseif class == "MAGE" then
+    sidebarRole:SetText("Portal Mage")
+  else
+    sidebarRole:SetText("Rider")
+  end
+
   local ctx = {
     riderName = PP.MyName(),
-    ratingFor = function(name)
-      return PP.State.MyRatingFor(name)
-    end,
-    isLetDown = function(name)
-      return PP.State.IsLetDown(name)
-    end,
+    ratingFor = function(name) return PP.State.MyRatingFor(name) end,
+    isLetDown = function(name) return PP.State.IsLetDown(name) end,
   }
   shownOffers = PP.Rank.SortOffers(
     PP.Discovery.ListFor(UI.state.rideService, UI.state.rideDest), ctx)
+
+  ridePanel.offerHead.count:SetText(#shownOffers .. (#shownOffers == 1 and " offer" or " offers"))
+
   for i, row in ipairs(rideRows) do
     local offer = shownOffers[i]
     if offer then
       row:Show()
-      local line = offer.provider .. " -- " .. PP.FormatMoney(offer.fare)
-        .. " -- " .. (offer.state == "OPEN" and "Open" or "Busy")
-        .. " -- " .. (offer.confidence == 0 and "first-hand" or "second-hand")
-      local avg = PP.State.MyRatingFor(offer.provider)
-      if avg then
-        line = line .. " -- my rating " .. string.format("%.1f", avg)
+      local selected = OfferKey(offer) == UI.state.selectedOfferKey
+      MakeBackdrop(row, 0, selected and COLORS.accentDark or COLORS.panel2)
+      if row.SetBackdropBorderColor then
+        row:SetBackdropBorderColor(unpack(selected and COLORS.accent or COLORS.line))
       end
-      if OfferKey(offer) == UI.state.selectedOfferKey then
-        line = "> " .. line
-      end
-      row.text:SetText(line)
+      row.provider:SetText(offer.provider)
+      row.provider:SetTextColor(unpack(selected and COLORS.text or COLORS.accent))
+      local detail = PP.FormatMoney(offer.fare) .. "  /  "
+        .. (offer.state == "OPEN" and "Open" or "Busy")
+      if offer.confidence == 0 then detail = detail .. "  /  Direct" end
+      row.detail:SetText(detail)
     else
       row:Hide()
     end
@@ -437,104 +603,103 @@ function UI.Refresh()
 
   local ride = PP.Booking.MyRide()
   local hasSelection = UI.state.selectedOfferKey ~= nil
-  if hasSelection then
-    requestBtn:Show()
-  else
-    requestBtn:Hide()
-  end
+  if hasSelection and not ride then requestBtn:Show() else requestBtn:Hide() end
+  if ride then cancelBtn:Show() else cancelBtn:Hide() end
+  if ride and ride.phase == "ACTIVE" then arrivalBtn:Show() else arrivalBtn:Hide() end
+  if hasSelection and not ride then blockBtn:Show() else blockBtn:Hide() end
+
   if ride then
-    cancelBtn:Show()
     local place = PP.PlacesById[ride.dest]
-    local text = "Ride with " .. ride.provider .. " to "
-      .. (place and place.name or ride.dest) .. " for "
-      .. PP.FormatMoney(ride.fare) .. " -- "
-      .. (ride.phase == "OUTBOUND" and "waiting for an answer"
-        or ("accepted" .. (ride.stage and (", " .. string.lower(ride.stage)) or "")))
-    if ride.phase == "ACTIVE" and place and PP.AtPlace(place) then
-      text = text .. " -- you are there: confirm arrival."
+    rideStatus:SetText("RIDE WITH " .. string.upper(ride.provider))
+    rideActionStatus:SetText((place and place.name or ride.dest) .. "  /  "
+      .. PP.FormatMoney(ride.fare) .. "  /  "
+      .. (ride.phase == "OUTBOUND" and "Waiting for answer"
+        or ("Accepted" .. (ride.stage and "  /  " .. string.lower(ride.stage) or ""))))
+  elseif #shownOffers == 0 then
+    rideStatus:SetText("NO OFFERS KNOWN")
+    rideActionStatus:SetText("Learn offers around guildmates and group members.")
+  elseif hasSelection then
+    local selected
+    for _, offer in ipairs(shownOffers) do
+      if OfferKey(offer) == UI.state.selectedOfferKey then selected = offer; break end
     end
-    rideStatus:SetText(text)
-    if ride.phase == "ACTIVE" then
-      arrivalBtn:Show()
-    else
-      arrivalBtn:Hide()
+    if selected then
+      rideStatus:SetText("SELECTED: " .. string.upper(selected.provider))
+      rideActionStatus:SetText(PP.FormatMoney(selected.fare) .. " owed if the booking is accepted.")
     end
   else
-    cancelBtn:Hide()
-    arrivalBtn:Hide()
-    if #shownOffers == 0 then
-      rideStatus:SetText("No offers known yet. PortalPool learns from guildmates, group members, and past riders -- no lists, no seeds.")
-    else
-      rideStatus:SetText("Pick an offer, then Request ride. The fare shown is the fare owed.")
-    end
-  end
-  if hasSelection and not ride then
-    blockBtn:Show()
-  else
-    blockBtn:Hide()
+    rideStatus:SetText("CHOOSE A PROVIDER")
+    rideActionStatus:SetText("Select an offer to review and request it.")
   end
 
   local last = PP.Booking.lastTrip
-  if last and not last.rating then
-    ratingRow:Show()
-  else
-    ratingRow:Hide()
-  end
+  if last and not last.rating then ratingRow:Show() else ratingRow:Hide() end
 
-  -- Drive panel.
   local _, class = UnitClass("player")
   if class == "WARLOCK" then
-    driveNote:SetText("Warlocks offer summons. Set a fare (0 is allowed), save, then go Open.")
+    driveNote:SetText("Warlock  /  Summoning offers")
   elseif class == "MAGE" then
-    driveNote:SetText("Mages offer portals. Set a fare (0 is allowed), save, then go Open.")
+    driveNote:SetText("Mage  /  Portal offers")
   else
-    driveNote:SetText("This character cannot offer rides (Warlocks summon, Mages portal), but can ride.")
+    driveNote:SetText("Rider character  /  No offer class")
   end
+
   local mine = PP.DB.myOffer
   if mine.service and mine.dest then
-    offerSummary:SetText("Saved offer: " .. string.lower(mine.service) .. " to "
-      .. PP.PlacesById[mine.dest].name .. " for " .. PP.FormatMoney(mine.fare)
-      .. " -- currently " .. string.lower(mine.state) .. ".")
+    offerSummary:SetText(PP.PlacesById[mine.dest].name .. "\n"
+      .. PP.FormatMoney(mine.fare) .. "\n\n"
+      .. string.upper(mine.service))
   else
     offerSummary:SetText("No offer saved yet.")
   end
 
+  for state, btn in pairs(drivePanel.availability) do
+    SetButtonSelected(btn, mine.state == state)
+  end
+
   shownIncoming = {}
-  for _, inc in pairs(PP.Booking.incoming) do
-    shownIncoming[#shownIncoming + 1] = inc
+  for _, incoming in pairs(PP.Booking.incoming) do
+    shownIncoming[#shownIncoming + 1] = incoming
   end
   table.sort(shownIncoming, function(a, b)
     return (a.receivedAt or 0) < (b.receivedAt or 0)
   end)
-  for i, row in ipairs(driveRows) do
-    local inc = shownIncoming[i]
-    if inc then
+
+  for i, row in ipairs(incomingRows) do
+    local incoming = shownIncoming[i]
+    if incoming then
       row:Show()
-      local place = PP.PlacesById[inc.dest]
-      row.text:SetText(inc.rider .. " -- " .. string.lower(inc.service) .. " to "
-        .. (place and place.name or inc.dest) .. " -- " .. PP.FormatMoney(inc.fare)
-        .. " -- " .. (inc.phase == "INBOUND" and "waiting for your answer" or "accepted"))
-      if inc.phase == "INBOUND" then
+      local place = PP.PlacesById[incoming.dest]
+      row.text:SetText(incoming.rider .. "  /  "
+        .. (place and place.name or incoming.dest) .. "  /  "
+        .. PP.FormatMoney(incoming.fare))
+      if incoming.phase == "INBOUND" then
         row.accept:Show()
         row.decline:Show()
         row.invite:Hide()
-        row.casting:Hide()
-        row.ready:Hide()
       else
         row.accept:Hide()
         row.decline:Hide()
         row.invite:Show()
-        row.casting:Show()
-        row.ready:Show()
       end
-      row.cancel:Show()
     else
       row:Hide()
     end
   end
-  if #shownIncoming == 0 then
-    driveStatus:SetText("No requests right now.")
+
+  driveStatus:SetText(#shownIncoming == 0 and "No requests right now."
+    or #shownIncoming .. " active request" .. (#shownIncoming == 1 and "" or "s"))
+
+  if ride then
+    sidebarStatus:SetText(ride.phase == "OUTBOUND" and "Request sent"
+      or "Ride active")
+  elseif #shownIncoming > 0 then
+    sidebarStatus:SetText(#shownIncoming .. " request" .. (#shownIncoming == 1 and "" or "s"))
+  elseif PP.DB.myOffer.state == "OPEN" then
+    sidebarStatus:SetText("Offering")
+  elseif PP.DB.myOffer.state == "BUSY" then
+    sidebarStatus:SetText("Busy")
   else
-    driveStatus:SetText("")
+    sidebarStatus:SetText("Idle")
   end
 end
