@@ -313,6 +313,8 @@ check(PP.Booking.MyRide() ~= nil and PP.Booking.MyRide().phase == "OUTBOUND",
 Receive("1;ACC;" .. rideId, "Providermax")
 check(PP.Booking.MyRide() ~= nil and PP.Booking.MyRide().phase == "ACTIVE",
   "booking: the provider's ACC activates the ride")
+check(PP.Booking.MyRide().acceptedAt == CLOCK,
+  "booking: rider-side acceptance records the ride expiry clock")
 
 ZONE = "Ironforge"
 OUTBOX = {}
@@ -371,6 +373,22 @@ Receive("1;CAN;" .. canReq[3] .. ";1", "Politepaz")
 check(PP.Booking.MyRide() == nil and not PP.State.IsLetDown("Politepaz"),
   "booking: a provider cancel is never penalized (5.5)")
 
+-- An accepted ride retains a real expiry clock and records an uncompleted trip.
+OUTBOX = {}
+PP.Booking.Request({
+  provider = "Expiryrider", service = "SUMMON", dest = "gadgetzan",
+  fare = 100, state = "OPEN", confidence = 0,
+})
+Flush()
+local expiryReq = FindSent("REQ", "Expiryrider")
+Receive("1;ACC;" .. expiryReq[3], "Expiryrider")
+PP.Booking.MyRide().acceptedAt = CLOCK - (PP.RIDE_EXPIRY + 1)
+PP.Booking.Tick()
+check(PP.Booking.MyRide() == nil,
+  "booking: rider-side accepted rides expire after 20 minutes")
+check(PP.DB.trips[#PP.DB.trips].result == "UNCOMPLETED",
+  "booking: rider-side expiry records an uncompleted trip")
+
 -- ---------------------------------------------------------------------------
 -- Booking, provider side: request in, accept out, arrival in, trip logged
 -- ---------------------------------------------------------------------------
@@ -386,11 +404,29 @@ OUTBOX = {}
 PP.Booking.Accept("ride99")
 Flush()
 check(FindSent("ACC", "Ridersue") ~= nil, "provider: accepting sends ACC")
+check(PP.Booking.incoming["ride99"].acceptedAt == CLOCK,
+  "provider: acceptance records the ride expiry clock")
 Receive("1;ARR;ride99", "Ridersue")
 check(PP.Booking.incoming["ride99"] == nil, "provider: arrival closes the booking")
 local lastTrip = PP.DB.trips[#PP.DB.trips]
 check(lastTrip ~= nil and lastTrip.name == "Ridersue" and lastTrip.result == "COMPLETED",
   "provider: the completed trip is in my local trip log")
+
+Receive("1;REQ;rideTimeout;SUMMON;stormwind;100", "Timeoutrider")
+PP.Booking.incoming["rideTimeout"].receivedAt = CLOCK - (PP.ANSWER_TIMEOUT + 1)
+PP.Booking.Tick()
+check(PP.Booking.incoming["rideTimeout"] == nil,
+  "provider: unanswered inbound requests expire after 60 seconds")
+
+Receive("1;REQ;rideProviderExpiry;PORTAL;ironforge;2500", "Expiryprov")
+PP.Booking.Accept("rideProviderExpiry")
+PP.Booking.incoming["rideProviderExpiry"].acceptedAt =
+  CLOCK - (PP.RIDE_EXPIRY + 1)
+PP.Booking.Tick()
+check(PP.Booking.incoming["rideProviderExpiry"] == nil,
+  "provider: accepted rides expire after 20 minutes")
+check(PP.DB.trips[#PP.DB.trips].result == "UNCOMPLETED",
+  "provider: accepted ride expiry records an uncompleted trip")
 
 -- ---------------------------------------------------------------------------
 -- Fares: zero is legal, and a saved fare is never rewritten (T3)
@@ -429,6 +465,43 @@ check(PP.Booking.incoming["fractionride"] == nil,
 -- ---------------------------------------------------------------------------
 -- Version news: believed only in aggregate (7.7)
 -- ---------------------------------------------------------------------------
+
+local malformedBefore = PP.Transport.Diagnostics.malformed
+PP.Transport.Receive(nil, "WHISPER", "Badpayload")
+PP.Transport.Receive("not-a-protocol-envelope", "WHISPER", "Badpayload")
+PP.Transport.Receive("1;ACC", "WHISPER", "Badpayload")
+PP.Transport.Receive("1;REQ;badride;SUMMON;stormwind;-25", "WHISPER", "Badpayload")
+PP.Transport.Receive("1;ACC;ride;unexpected-extra", "WHISPER", "Badpayload")
+PP.Transport.Receive("1.0;ACC;ride", "WHISPER", "Badpayload")
+check(PP.Transport.Diagnostics.malformed == malformedBefore + 6,
+  "transport: malformed inbound payloads are retained as local diagnostics")
+local malformedAfter = PP.Transport.Diagnostics.malformed
+PP.Transport.Receive("1;CAN;optionalreason", "WHISPER", "Badpayload")
+check(PP.Transport.Diagnostics.malformed == malformedAfter,
+  "transport: cancel reason remains optional")
+
+local droppedBefore = PP.Transport.Diagnostics.dropped
+check(PP.Transport.Send(string.rep("x", 251), "GUILD") == false
+  and PP.Transport.Diagnostics.lastDrop == "payload-too-large"
+  and PP.Transport.Diagnostics.dropped == droppedBefore + 1,
+  "transport: oversized sends are rejected with a typed local refusal")
+
+local queuedBefore = PP.Transport.Queued()
+for i = 1, 101 - queuedBefore do
+  PP.Transport.Send("1;TEST;" .. i, "GUILD")
+end
+check(PP.Transport.Queued() == 100
+  and PP.Transport.Diagnostics.lastDrop == "queue-full"
+  and PP.Transport.Diagnostics.dropped == droppedBefore + 2,
+  "transport: outbound queue capacity is bounded and queue overflow is retained")
+
+PP.Version.Note("Dfour", "1.2.-1")
+PP.Version.Note("Efive", "1.2.3.4")
+PP.Version.Note("Fsix", "x.2.3")
+check(PP.DB.versionReports["1.2.-1"] == nil
+  and PP.DB.versionReports["1.2.3.4"] == nil
+  and PP.DB.versionReports["x.2.3"] == nil,
+  "version: malformed semver reports are rejected")
 
 PP.Version.Note("Aone", "0.2.0")
 PP.Version.Note("Btwo", "0.2.0")

@@ -328,7 +328,11 @@ function PP.Booking.Tick()
     end
   end
   for id, ride in pairs(PP.Booking.incoming) do
-    if ride.phase == "ACTIVE" and ride.acceptedAt
+    if ride.phase == "INBOUND" and now - ride.receivedAt > PP.ANSWER_TIMEOUT then
+      PP.Booking.incoming[id] = nil
+      PP.Print(ride.rider .. "'s unanswered request expired.")
+      NotifyUI()
+    elseif ride.phase == "ACTIVE" and ride.acceptedAt
       and now - ride.acceptedAt > PP.RIDE_EXPIRY then
       PP.State.AddTrip({
         name = ride.rider, service = ride.service, dest = ride.dest,
