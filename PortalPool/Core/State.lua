@@ -42,6 +42,24 @@ function PP.State.Init()
     db = FreshDB()
     PortalPoolDB = db
   end
+  if type(db.settings) ~= "table" then
+    db.settings = {}
+  end
+  if type(db.myOffer) ~= "table" then
+    db.myOffer = {}
+  end
+  if type(db.trips) ~= "table" then
+    db.trips = {}
+  end
+  if type(db.notes) ~= "table" then
+    db.notes = {}
+  end
+  if type(db.blocklist) ~= "table" then
+    db.blocklist = {}
+  end
+  if type(db.versionReports) ~= "table" then
+    db.versionReports = {}
+  end
   -- Fill any missing structure (e.g. after an upgrade). Existing values,
   -- above all a saved fare, are left exactly as the player set them.
   local fresh = FreshDB()
@@ -90,14 +108,31 @@ end
 -- ---------------------------------------------------------------------------
 
 function PP.State.SetOffer(service, dest, fare)
+  if service ~= PP.SERVICE.SUMMON and service ~= PP.SERVICE.PORTAL then
+    return false
+  end
+  if not PP.PlacesById or not PP.PlacesById[dest] then
+    return false
+  end
+  fare = PP.PlainNumber(fare, nil)
+  if fare == nil or fare < 0 or fare >= math.huge
+    or fare ~= math.floor(fare) then
+    return false
+  end
   local offer = PP.DB.myOffer
   offer.service = service
   offer.dest = dest
   offer.fare = fare
+  return true
 end
 
 function PP.State.SetOfferState(state)
+  if state ~= PP.STATE.OPEN and state ~= PP.STATE.BUSY
+    and state ~= PP.STATE.CLOSED then
+    return false
+  end
   PP.DB.myOffer.state = state
+  return true
 end
 
 -- ---------------------------------------------------------------------------
