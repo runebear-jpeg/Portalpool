@@ -144,7 +144,8 @@ function PP.Transport.Receive(payload, channel, sender)
     PP.Transport.Diagnostics.malformed = PP.Transport.Diagnostics.malformed + 1
     return
   end
-  if tonumber(fields[1]) ~= PP.PROTO then
+  local protocol = tonumber(fields[1])
+  if protocol ~= PP.PROTO and protocol ~= PP.PROTO - 1 then
     return
   end
   local kind = fields[2]
