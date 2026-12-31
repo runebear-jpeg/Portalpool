@@ -47,9 +47,6 @@ local COLORS = {
   line = { 0.16, 0.19, 0.22, 1 },
   accent = { 0.36, 0.78, 0.92, 1 },
   accentDark = { 0.16, 0.50, 0.64, 1 },
-  gold = { 0.94, 0.72, 0.28, 1 },
-  green = { 0.32, 0.78, 0.52, 1 },
-  red = { 0.88, 0.36, 0.36, 1 },
   text = { 0.94, 0.96, 0.98, 1 },
   muted = { 0.60, 0.64, 0.68, 1 },
   faint = { 0.38, 0.42, 0.46, 1 },
@@ -191,7 +188,6 @@ local function MakeSegment(parent, labels, x, y, w, h, onPick)
     local btn = MakeButton(parent, item.label, bw, h, x + (i - 1) * (bw + gap), y, function()
       onPick(item.id)
     end)
-    btn.itemId = item.id
     buttons[item.id] = btn
   end
   return buttons
@@ -424,12 +420,10 @@ local function BuildRidePanel()
   local ratingLabel = MakeText(ratingRow, "Rate ride", "small", 0, -8, 80)
   ratingLabel:SetTextColor(unpack(COLORS.muted))
   for star = 1, 5 do
-    local btn = MakeButton(ratingRow, tostring(star), 30, 24, 82 + (star - 1) * 34, 2, function()
+    MakeButton(ratingRow, tostring(star), 30, 24, 82 + (star - 1) * 34, 2, function()
       PP.Booking.RateLast(star)
     end)
-    btn.starValue = star
   end
-  ridePanel.bottom = bottom
 end
 
 local function BuildDrivePanel()
@@ -494,7 +488,6 @@ local function BuildDrivePanel()
   local saveBtn = MakeButton(right, "Save offer", 140, 34, 14, -34, function()
     UI.SaveOfferFromPanel()
   end, true)
-  right.saveBtn = saveBtn
   drivePanel.saveBtn = saveBtn
 
   offerSummary = MakeText(right, "", "small", 14, -82, 140)
@@ -664,7 +657,7 @@ local function SetDriveEnabled(enabled)
   local function setBtn(btn)
     if not btn then return end
     if enabled then btn:Enable() else btn:Disable() end
-    if btn.label then
+    if type(btn.label) == "table" or type(btn.label) == "userdata" then
       btn.label:SetTextColor(unpack(enabled and COLORS.muted or COLORS.faint))
     end
   end
