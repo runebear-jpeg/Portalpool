@@ -29,6 +29,7 @@ local ratingRow
 local fareGold, fareSilver, fareCopper
 local offerSummary, driveStatus, driveNote
 local rideTabBtn, driveTabBtn
+local sidebarRole, sidebarStatus
 
 local COLORS = {
   bg = { 0.055, 0.065, 0.075, 0.98 },
@@ -450,7 +451,7 @@ function UI.Create()
   sidebar:SetPoint("TOPLEFT", frame, "TOPLEFT", 18, -38)
   MakeBackdrop(sidebar, 0, COLORS.sidebar)
 
-  MakeText(sidebar, "WORKSPACE", "small", 14, -14, 126)
+  MakeText(sidebar, "BOOKING", "small", 14, -14, 126)
   rideTabBtn = MakeButton(sidebar, "Ride", 126, 42, 14, -42, function()
     UI.Show("RIDE")
   end, true)
@@ -463,14 +464,13 @@ function UI.Create()
   divider:SetPoint("TOPLEFT", sidebar, "TOPLEFT", 14, -146)
   divider:SetColorTexture(unpack(COLORS.line))
 
-  MakeText(sidebar, "CONNECTION", "small", 14, -162, 126)
-  local statusDot = sidebar:CreateTexture(nil, "ARTWORK")
-  statusDot:SetSize(8, 8)
-  statusDot:SetPoint("TOPLEFT", sidebar, "TOPLEFT", 14, -186)
-  statusDot:SetColorTexture(unpack(COLORS.green))
-  MakeText(sidebar, "Addon online", "small", 28, -187, 112)
+  MakeText(sidebar, "CHARACTER", "small", 14, -162, 126)
+  sidebarRole = MakeText(sidebar, "Rider", "small", 14, -188, 126)
+  sidebarRole:SetTextColor(unpack(COLORS.text))
 
-  MakeText(sidebar, "NO HIDDEN PRIORITY", "small", 14, -430, 126)
+  MakeText(sidebar, "ACTIVITY", "small", 14, -222, 126)
+  sidebarStatus = MakeText(sidebar, "Idle", "small", 14, -248, 126)
+  sidebarStatus:SetTextColor(unpack(COLORS.muted))
 
   BuildRidePanel()
   BuildDrivePanel()
@@ -561,6 +561,15 @@ function UI.Refresh()
   PaintSegment(ridePanel.rideServiceButtons, UI.state.rideService)
   PaintDestinationGrid(driveDestButtons, UI.state.driveDest)
   PaintSegment(drivePanel.driveServiceButtons, UI.state.driveService)
+
+  local _, class = UnitClass("player")
+  if class == "WARLOCK" then
+    sidebarRole:SetText("Summoner")
+  elseif class == "MAGE" then
+    sidebarRole:SetText("Portal Mage")
+  else
+    sidebarRole:SetText("Rider")
+  end
 
   local ctx = {
     riderName = PP.MyName(),
@@ -680,4 +689,17 @@ function UI.Refresh()
 
   driveStatus:SetText(#shownIncoming == 0 and "No requests right now."
     or #shownIncoming .. " active request" .. (#shownIncoming == 1 and "" or "s"))
+
+  if ride then
+    sidebarStatus:SetText(ride.phase == "OUTBOUND" and "Request sent"
+      or "Ride active")
+  elseif #shownIncoming > 0 then
+    sidebarStatus:SetText(#shownIncoming .. " request" .. (#shownIncoming == 1 and "" or "s"))
+  elseif PP.DB.myOffer.state == "OPEN" then
+    sidebarStatus:SetText("Offering")
+  elseif PP.DB.myOffer.state == "BUSY" then
+    sidebarStatus:SetText("Busy")
+  else
+    sidebarStatus:SetText("Idle")
+  end
 end
