@@ -314,6 +314,19 @@ Receive("1;ACC;" .. rideId, "Providermax")
 check(PP.Booking.MyRide() ~= nil and PP.Booking.MyRide().phase == "ACTIVE",
   "booking: the provider's ACC activates the ride")
 
+ZONE = "Ironforge"
+OUTBOX = {}
+local tripsBeforeWrongZone = #PP.DB.trips
+check(PP.Booking.ConfirmArrival() == false,
+  "booking: wrong-zone arrival is rejected")
+check(FindSent("ARR", "Providermax") == nil,
+  "booking: wrong-zone confirmation sends no ARR")
+check(PP.Booking.MyRide() ~= nil,
+  "booking: wrong-zone confirmation keeps the active ride")
+check(#PP.DB.trips == tripsBeforeWrongZone,
+  "booking: wrong-zone confirmation logs no completed trip")
+
+ZONE = "Stormwind City"
 OUTBOX = {}
 check(PP.Booking.ConfirmArrival() == true, "booking: arrival can be confirmed")
 Flush()
@@ -362,6 +375,11 @@ check(PP.Booking.MyRide() == nil and not PP.State.IsLetDown("Politepaz"),
 -- Booking, provider side: request in, accept out, arrival in, trip logged
 -- ---------------------------------------------------------------------------
 
+Receive("1;REQ;ride98;PORTAL;ironforge;2500", "Earlyrider")
+Receive("1;ARR;ride98", "Earlyrider")
+check(PP.Booking.incoming["ride98"] ~= nil,
+  "provider: arrival is ignored before the booking is accepted")
+
 Receive("1;REQ;ride99;PORTAL;ironforge;2500", "Ridersue")
 check(PP.Booking.incoming["ride99"] ~= nil, "provider: a REQ lands in the incoming queue")
 OUTBOX = {}
@@ -388,6 +406,25 @@ check(advFields ~= nil and advFields[5] == "0" and advFields[6] == "OPEN",
   "fares: a 0-copper offer advertises as 0")
 PP.State.Init() -- a "relog": structure is refilled, values are not touched
 check(PP.DB.myOffer.fare == 0, "fares: Init never rewrites a saved fare (T3)")
+
+-- Fare and state writes reject malformed values rather than persisting them.
+check(PP.State.SetOffer("SUMMON", "stormwind", -1) == false,
+  "fares: negative fares are rejected")
+check(PP.State.SetOffer("SUMMON", "stormwind", 1.5) == false,
+  "fares: fractional copper fares are rejected")
+check(PP.State.SetOffer("SUMMON", "stormwind", math.huge) == false,
+  "fares: non-finite copper fares are rejected")
+check(PP.State.SetOfferState("UNKNOWN") == false,
+  "availability: unknown states are rejected")
+
+-- Malformed provider requests are ignored before entering the queue.
+OUTBOX = {}
+Receive("1;REQ;badride;SUMMON;stormwind;-25", "Badfare")
+check(PP.Booking.incoming["badride"] == nil,
+  "booking: malformed negative fares do not enter the provider queue")
+Receive("1;REQ;fractionride;SUMMON;stormwind;12.5", "Badfare")
+check(PP.Booking.incoming["fractionride"] == nil,
+  "booking: fractional copper fares do not enter the provider queue")
 
 -- ---------------------------------------------------------------------------
 -- Version news: believed only in aggregate (7.7)

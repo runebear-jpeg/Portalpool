@@ -35,7 +35,8 @@ end
 local function ValidFare(fare)
   -- Any fare from 0 upward is legal (T3). A negative or non-numeric fare is
   -- a malformed message, not a price to police.
-  return type(fare) == "number" and fare >= 0 and fare == math.floor(fare)
+  return type(fare) == "number" and fare >= 0 and fare < math.huge
+    and fare == math.floor(fare)
 end
 
 -- ---------------------------------------------------------------------------

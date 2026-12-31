@@ -506,9 +506,23 @@ function UI.SaveOfferFromPanel()
   local g = tonumber(fareGold:GetText()) or 0
   local s = tonumber(fareSilver:GetText()) or 0
   local c = tonumber(fareCopper:GetText()) or 0
-  local fare = math.floor(g) * 10000 + math.floor(s) * 100 + math.floor(c)
-  if fare < 0 then fare = 0 end
-  PP.State.SetOffer(UI.state.driveService, UI.state.driveDest, fare)
+  if g ~= g or g >= math.huge or s ~= s or s >= math.huge
+    or c ~= c or c >= math.huge then
+    PP.Print("Enter a valid fare in gold, silver, and copper.")
+    return
+  end
+  g = math.max(0, math.floor(g))
+  s = math.max(0, math.min(99, math.floor(s)))
+  c = math.max(0, math.min(99, math.floor(c)))
+  local fare = g * 10000 + s * 100 + c
+  if fare < 0 or fare >= math.huge then
+    PP.Print("Enter a valid fare in gold, silver, and copper.")
+    return
+  end
+  if not PP.State.SetOffer(UI.state.driveService, UI.state.driveDest, fare) then
+    PP.Print("Could not save that offer.")
+    return
+  end
   PP.Print("offer saved: " .. string.lower(UI.state.driveService) .. " to "
     .. PP.PlacesById[UI.state.driveDest].name .. " for " .. PP.FormatMoney(fare) .. ".")
   if PP.DB.myOffer.state == "OPEN" or PP.DB.myOffer.state == "BUSY" then
@@ -605,7 +619,9 @@ function UI.Refresh()
   local hasSelection = UI.state.selectedOfferKey ~= nil
   if hasSelection and not ride then requestBtn:Show() else requestBtn:Hide() end
   if ride then cancelBtn:Show() else cancelBtn:Hide() end
-  if ride and ride.phase == "ACTIVE" then arrivalBtn:Show() else arrivalBtn:Hide() end
+  local atDestination = ride and ride.phase == "ACTIVE"
+    and PP.AtPlace(PP.PlacesById[ride.dest])
+  if atDestination then arrivalBtn:Show() else arrivalBtn:Hide() end
   if hasSelection and not ride then blockBtn:Show() else blockBtn:Hide() end
 
   if ride then

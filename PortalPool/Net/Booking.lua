@@ -93,6 +93,11 @@ function PP.Booking.ConfirmArrival()
   if not ride or ride.phase ~= "ACTIVE" then
     return false
   end
+  local place = PP.PlacesById[ride.dest]
+  if not PP.AtPlace(place) then
+    PP.Print("confirm arrival only after reaching " .. (place and place.name or ride.dest) .. ".")
+    return false
+  end
   PP.Transport.Whisper(PP.Transport.Join(PP.PROTO, "ARR", ride.id), ride.provider)
   local entry = PP.State.AddTrip({
     name = ride.provider, service = ride.service, dest = ride.dest,
@@ -209,7 +214,10 @@ local function OnRequest(fields, sender)
   if service ~= PP.SERVICE.SUMMON and service ~= PP.SERVICE.PORTAL then
     return
   end
-  if not PP.PlacesById[dest] or not fare or fare < 0 then
+  if not PP.PlacesById[dest] or not fare or fare < 0 or fare >= math.huge then
+    return
+  end
+  if fare ~= math.floor(fare) then
     return
   end
   if PP.Booking.incoming[rideId] then
@@ -260,7 +268,7 @@ end
 
 local function OnArrival(fields, sender)
   local ride = PP.Booking.incoming[fields[3]]
-  if not ride or sender ~= ride.rider then
+  if not ride or sender ~= ride.rider or ride.phase ~= "ACTIVE" then
     return
   end
   PP.State.AddTrip({
