@@ -24,8 +24,11 @@ local function ParseVersion(s)
   end
   local nums = {}
   for i = 1, 3 do
+    if not string.match(parts[i], "^%d+$") then
+      return nil
+    end
     nums[i] = tonumber(parts[i])
-    if not nums[i] then
+    if not nums[i] or nums[i] > 999999 then
       return nil
     end
   end

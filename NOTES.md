@@ -110,3 +110,17 @@ invents a rule. Each item is a candidate for a spec amendment.
     the game's sender field and UnitName report them — no case folding,
     no realm normalization. Self-consistent within a client, which is
     all v0.1's local data requires.
+
+19. **Retained protocol diagnostics and bounded sends (release-hardening
+    reading).** The transport records malformed-message and dropped-send
+    reasons locally, rejects malformed known-message fields, and keeps a
+    bounded 100-message queue. Cancel reasons remain optional as specified.
+    This follows
+    the useful "retain partial evidence and report the measured limit"
+    pattern in rea-agents 7.2.0 without changing the wire protocol or
+    ranking inputs. It does not transmit diagnostics.
+
+20. **Acceptance clocks and inbound expiry.** Both sides now stamp
+    acceptedAt when ACC activates a ride, so the existing 20-minute
+    expiry clock works in both directions. Provider-side inbound requests
+    also expire after the published 60-second answer timeout.
