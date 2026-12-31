@@ -6,8 +6,8 @@
 local ADDON_NAME, PP = ...
 
 PP.NAME    = ADDON_NAME
-PP.VERSION = "0.1.0"      -- addon version (SPEC 12.1: MAJOR.MINOR.PATCH)
-PP.PROTO   = 1            -- protocol version (SPEC 7.4, 12.4)
+PP.VERSION = "0.3.0"      -- addon version (SPEC 12.1: MAJOR.MINOR.PATCH)
+PP.PROTO   = 2            -- protocol version (SPEC 7.4, 12.4)
 PP.PREFIX  = "PORTALPOOL" -- addon-message prefix (SPEC 7.2)
 
 -- Service types (SPEC 1.1, 2.1). Food/water delivery is out of scope (SPEC 2.2).

@@ -24,6 +24,7 @@ local function FreshDB()
     -- My current offer (SPEC 5.1). state CLOSED = not advertised.
     myOffer = {
       service = nil,       -- "SUMMON" or "PORTAL"
+      origin = "",          -- current zone for portals; empty for summons
       dest = nil,          -- places table id
       fare = 0,            -- copper; 0 is a legal fare (T3)
       state = "CLOSED",    -- OPEN / BUSY / CLOSED
@@ -78,6 +79,9 @@ function PP.State.Init()
       db.myOffer[k] = v
     end
   end
+  if db.myOffer.service == PP.SERVICE.PORTAL and db.myOffer.origin == "" then
+    db.myOffer.origin = PP.Places.CurrentSummonDestination() or ""
+  end
   PP.DB = db
   PP.State.Prune()
 end
@@ -111,7 +115,18 @@ function PP.State.SetOffer(service, dest, fare)
   if service ~= PP.SERVICE.SUMMON and service ~= PP.SERVICE.PORTAL then
     return false
   end
-  if not PP.PlacesById or not PP.PlacesById[dest] then
+  if not PP.Places.IsValidDestination(service, dest) then
+    return false
+  end
+  local origin = ""
+  if service == PP.SERVICE.PORTAL then
+    origin = PP.Places.CurrentSummonDestination()
+    if not origin then
+      return false
+    end
+  end
+  if service == PP.SERVICE.SUMMON
+    and dest ~= PP.Places.CurrentSummonDestination() then
     return false
   end
   fare = PP.PlainNumber(fare, nil)
@@ -121,6 +136,7 @@ function PP.State.SetOffer(service, dest, fare)
   end
   local offer = PP.DB.myOffer
   offer.service = service
+  offer.origin = origin
   offer.dest = dest
   offer.fare = fare
   return true

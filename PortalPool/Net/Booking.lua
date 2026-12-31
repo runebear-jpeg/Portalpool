@@ -1,6 +1,7 @@
 -- PortalPool -- Net/Booking.lua
 -- The booking state machine (SPEC 5.2-5.5, 7.6). Messages:
 --   REQ rideId ; service ; dest ; fare   rider -> provider (fare as seen)
+--        Portal dest is the encoded source-zone-to-capital route (PROTO 2).
 --   ACC rideId                           provider -> rider
 --   DEC rideId                           provider -> rider
 --   STG rideId ; stage                   provider -> rider
@@ -35,6 +36,10 @@ PP.Booking.lastTrip = nil -- my most recent completed trip entry (for rating)
 local rideCounter = 0
 local STAGES = { INVITED = true, CASTING = true, READY = true }
 
+local function RideProtocol(ride)
+  return ride.protocol or PP.PROTO
+end
+
 local function NewRideId()
   rideCounter = rideCounter + 1
   local seed = PP.Now() .. ":" .. rideCounter .. ":" .. math.random(0, 65535)
@@ -62,14 +67,32 @@ end
 -- Request a ride from an offer shown in my list (SPEC 5.2). The fare sent
 -- is the fare displayed, taken from the offer itself.
 function PP.Booking.Request(offer)
+  if not offer or offer.state ~= PP.STATE.OPEN then
+    PP.Print("only open offers can be requested.")
+    return false
+  end
   if PP.Booking.MyRide() then
     PP.Print("you already have a ride in progress; cancel it first.")
+    return false
+  end
+  if offer.service == PP.SERVICE.PORTAL
+    and offer.origin ~= PP.Places.CurrentSummonDestination() then
+    local origin = PP.Places.Resolve("SUMMON", offer.origin)
+    PP.Print("meet the Mage in " .. (origin and origin.name or "their zone")
+      .. " before requesting this portal.")
+    return false
+  end
+  local encoded = PP.Places.EncodeDestination(offer.service, offer.origin or "", offer.dest)
+  if not encoded then
+    PP.Print("that travel offer has an invalid route.")
     return false
   end
   local ride = {
     id = NewRideId(),
     provider = offer.provider,
     service = offer.service,
+    protocol = offer.protocol or PP.PROTO,
+    origin = offer.origin or "",
     dest = offer.dest,
     fare = offer.fare, -- the fare confirmed is the fare owed (SPEC 5.2)
     phase = "OUTBOUND",
@@ -78,8 +101,8 @@ function PP.Booking.Request(offer)
     acceptedAt = nil,
   }
   PP.Booking.rides[ride.id] = ride
-  PP.Transport.Whisper(PP.Transport.Join(PP.PROTO, "REQ", ride.id,
-    ride.service, ride.dest, ride.fare), ride.provider)
+  PP.Transport.Whisper(PP.Transport.Join(RideProtocol(ride), "REQ", ride.id,
+    ride.service, encoded, ride.fare), ride.provider)
   PP.Print("requested a ride from " .. ride.provider .. " ("
     .. PP.FormatMoney(ride.fare) .. ").")
   NotifyUI()
@@ -93,12 +116,12 @@ function PP.Booking.ConfirmArrival()
   if not ride or ride.phase ~= "ACTIVE" then
     return false
   end
-  local place = PP.PlacesById[ride.dest]
+  local place = PP.Places.Resolve(ride.service, ride.dest)
   if not PP.AtPlace(place) then
     PP.Print("confirm arrival only after reaching " .. (place and place.name or ride.dest) .. ".")
     return false
   end
-  PP.Transport.Whisper(PP.Transport.Join(PP.PROTO, "ARR", ride.id), ride.provider)
+  PP.Transport.Whisper(PP.Transport.Join(RideProtocol(ride), "ARR", ride.id), ride.provider)
   local entry = PP.State.AddTrip({
     name = ride.provider, service = ride.service, dest = ride.dest,
     fare = ride.fare, result = "COMPLETED",
@@ -128,9 +151,21 @@ function PP.Booking.Accept(rideId)
   if not ride or ride.phase ~= "INBOUND" then
     return
   end
+  if ride.service == PP.SERVICE.SUMMON
+    and ride.dest ~= PP.Places.CurrentSummonDestination() then
+    PP.Print("your zone changed before this summon was accepted.")
+    PP.Booking.CancelIncoming(rideId, 3)
+    return
+  end
+  if ride.service == PP.SERVICE.PORTAL
+    and ride.origin ~= PP.Places.CurrentSummonDestination() then
+    PP.Print("your zone changed before this portal booking was accepted.")
+    PP.Booking.CancelIncoming(rideId, 3)
+    return
+  end
   ride.phase = "ACTIVE"
   ride.acceptedAt = PP.Now()
-  PP.Transport.Whisper(PP.Transport.Join(PP.PROTO, "ACC", ride.id), ride.rider)
+  PP.Transport.Whisper(PP.Transport.Join(RideProtocol(ride), "ACC", ride.id), ride.rider)
   PP.Print("accepted " .. ride.rider .. "'s booking. Invite them to your group when ready.")
   NotifyUI()
 end
@@ -140,7 +175,7 @@ function PP.Booking.Decline(rideId)
   if not ride or ride.phase ~= "INBOUND" then
     return
   end
-  PP.Transport.Whisper(PP.Transport.Join(PP.PROTO, "DEC", ride.id), ride.rider)
+  PP.Transport.Whisper(PP.Transport.Join(RideProtocol(ride), "DEC", ride.id), ride.rider)
   PP.Booking.incoming[rideId] = nil
   NotifyUI()
 end
@@ -151,7 +186,7 @@ function PP.Booking.SendStage(rideId, stage)
     return
   end
   ride.stage = stage
-  PP.Transport.Whisper(PP.Transport.Join(PP.PROTO, "STG", ride.id, stage), ride.rider)
+  PP.Transport.Whisper(PP.Transport.Join(RideProtocol(ride), "STG", ride.id, stage), ride.rider)
   NotifyUI()
 end
 
@@ -181,7 +216,7 @@ function PP.Booking.CancelMine(reasonCode)
   if not ride then
     return
   end
-  PP.Transport.Whisper(PP.Transport.Join(PP.PROTO, "CAN", ride.id,
+  PP.Transport.Whisper(PP.Transport.Join(RideProtocol(ride), "CAN", ride.id,
     reasonCode or 0), ride.provider)
   PP.Booking.rides[ride.id] = nil
   PP.Print("ride cancelled.")
@@ -193,7 +228,7 @@ function PP.Booking.CancelIncoming(rideId, reasonCode)
   if not ride then
     return
   end
-  PP.Transport.Whisper(PP.Transport.Join(PP.PROTO, "CAN", ride.id,
+  PP.Transport.Whisper(PP.Transport.Join(RideProtocol(ride), "CAN", ride.id,
     reasonCode or 0), ride.rider)
   PP.Booking.incoming[rideId] = nil
   PP.Print("booking cancelled.")
@@ -206,7 +241,9 @@ end
 -- ---------------------------------------------------------------------------
 
 local function OnRequest(fields, sender)
-  local rideId, service, dest = fields[3], fields[4], fields[5]
+  local protocol = tonumber(fields[1])
+  local rideId, service, encoded = fields[3], fields[4], fields[5]
+  local origin, dest = PP.Places.DecodeDestination(service, encoded, protocol)
   local fare = tonumber(fields[6])
   if not rideId or rideId == "" then
     return
@@ -214,7 +251,21 @@ local function OnRequest(fields, sender)
   if service ~= PP.SERVICE.SUMMON and service ~= PP.SERVICE.PORTAL then
     return
   end
-  if not PP.PlacesById[dest] or not fare or fare < 0 or fare >= math.huge then
+  if not PP.Places.IsValidRoute(service, origin, dest)
+    or not fare or fare < 0 or fare >= math.huge then
+    return
+  end
+  local mine = PP.DB.myOffer
+  if mine.service ~= service or mine.origin ~= origin or mine.dest ~= dest
+    or mine.state ~= PP.STATE.OPEN then
+    return
+  end
+  if service == PP.SERVICE.SUMMON
+    and dest ~= PP.Places.CurrentSummonDestination() then
+    return
+  end
+  if service == PP.SERVICE.PORTAL
+    and origin ~= PP.Places.CurrentSummonDestination() then
     return
   end
   if fare ~= math.floor(fare) then
@@ -224,19 +275,27 @@ local function OnRequest(fields, sender)
     return
   end
   PP.Booking.incoming[rideId] = {
-    id = rideId, rider = sender, service = service, dest = dest,
+    id = rideId, rider = sender, service = service, protocol = protocol,
+    origin = origin, dest = dest,
     fare = fare, phase = "INBOUND", receivedAt = PP.Now(),
   }
-  local place = PP.PlacesById[dest]
+  local place = PP.Places.Resolve(service, dest)
+  local route = service == PP.SERVICE.PORTAL
+    and ("from " .. string.sub(origin, 6) .. " to " .. (place and place.name or dest))
+    or (place and place.name or dest)
   PP.Print(sender .. " requests a " .. string.lower(service) .. " to "
-    .. (place and place.name or dest) .. " for " .. PP.FormatMoney(fare)
-    .. ". See the Drive panel.")
+    .. route .. " for " .. PP.FormatMoney(fare) .. ". See the Drive panel.")
   NotifyUI()
 end
 
 local function OnAccept(fields, sender)
   local ride = PP.Booking.rides[fields[3]]
   if not ride or sender ~= ride.provider or ride.phase ~= "OUTBOUND" then
+    return
+  end
+  if ride.service == PP.SERVICE.PORTAL
+    and ride.origin ~= PP.Places.CurrentSummonDestination() then
+    PP.Booking.CancelMine(3)
     return
   end
   ride.phase = "ACTIVE"
@@ -302,6 +361,21 @@ PP.Transport.On("DEC", OnDecline)
 PP.Transport.On("STG", OnStage)
 PP.Transport.On("ARR", OnArrival)
 PP.Transport.On("CAN", OnCancel)
+
+function PP.Booking.OnZoneChanged()
+  local currentDest = PP.Places.CurrentSummonDestination()
+  for rideId, ride in pairs(PP.Booking.incoming) do
+    if (ride.service == PP.SERVICE.SUMMON and ride.dest ~= currentDest)
+      or (ride.service == PP.SERVICE.PORTAL and ride.origin ~= currentDest) then
+      PP.Booking.CancelIncoming(rideId, 3)
+    end
+  end
+  local ride = PP.Booking.MyRide()
+  if ride and ride.phase == "OUTBOUND" and ride.service == PP.SERVICE.PORTAL
+    and ride.origin ~= currentDest then
+    PP.Booking.CancelMine(3)
+  end
+end
 
 -- ---------------------------------------------------------------------------
 -- Timeouts and expiry, driven from Bootstrap

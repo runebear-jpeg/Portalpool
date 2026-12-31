@@ -53,9 +53,9 @@ function PP.Transport.Receive(payload, channel, sender)
     return
   end
   local fields = PP.Split(payload, ";")
-  -- Protocol version: current and previous are honored (SPEC 12.4). Only
-  -- version 1 exists; anything else is ignored, never errored on.
-  if tonumber(fields[1]) ~= PP.PROTO then
+  -- Protocol version: current and previous are honored (SPEC 12.4).
+  local protocol = tonumber(fields[1])
+  if protocol ~= PP.PROTO and protocol ~= PP.PROTO - 1 then
     return
   end
   local kind = fields[2]

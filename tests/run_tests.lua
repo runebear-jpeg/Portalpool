@@ -168,8 +168,18 @@ local function FindSent(kind, target)
   return nil
 end
 
-local function Receive(payload, sender)
+local function ReceiveRaw(payload, sender)
   PP.Transport.Receive(payload, "WHISPER", sender)
+end
+
+local function Receive(payload, sender)
+  -- Existing fixtures use "1;" as shorthand for the current version.
+  payload = string.gsub(payload, "^1;", tostring(PP.PROTO) .. ";", 1)
+  ReceiveRaw(payload, sender)
+end
+
+local function ReceiveLegacy(payload, sender)
+  ReceiveRaw(payload, sender)
 end
 
 local function Names(offers)
@@ -245,13 +255,73 @@ check(tie1[1].provider == tie2[1].provider and tie1[2].provider == tie2[2].provi
 -- Discovery: adverts are first-hand, gossip is second-hand, no seeds exist
 -- ---------------------------------------------------------------------------
 
-Receive("1;ADV;SUMMON;stormwind;5000;OPEN;" .. CLOCK, "Providermax")
-local offers = PP.Discovery.ListFor("SUMMON", "stormwind")
+check(#PP.PortalPlaces == 6,
+  "destinations: Mage portals are limited to the six classic capital cities")
+check(PP.Places.CurrentSummonDestination() == "zone:Stormwind City",
+  "destinations: Warlock summon offers use the current game zone")
+check(PP.Places.IsValidDestination("SUMMON", "zone:Westfall")
+  and not PP.Places.IsValidDestination("PORTAL", "zone:Westfall")
+  and not PP.Places.IsValidDestination("SUMMON", "stormwind"),
+  "destinations: arbitrary game zones are summon-only destinations")
+check(not PP.Places.IsValidDestination("SUMMON", "zone:Bad;Zone")
+  and not PP.Places.IsValidDestination("SUMMON", "zone:Bad|Zone")
+  and not PP.Places.IsValidDestination("SUMMON", "zone:" .. string.rep("x", 81)),
+  "destinations: malformed and oversized summon zone ids are rejected")
+local portalRoute = PP.Places.EncodeDestination(
+  "PORTAL", "zone:Stormwind City", "ironforge")
+local portalOrigin, portalDest = PP.Places.DecodeDestination("PORTAL", portalRoute)
+check(portalRoute == "portal:ironforge:Stormwind City"
+  and portalOrigin == "zone:Stormwind City" and portalDest == "ironforge",
+  "destinations: portal wire routes preserve the Mage's source zone and capital")
+check(not PP.Places.IsValidRoute("PORTAL", "", "ironforge")
+  and not PP.Places.DecodeDestination("PORTAL", "portal:ironforge:Bad;Zone"),
+  "destinations: portals without valid source zones are rejected")
+
+Receive("1;ADV;SUMMON;zone:Stormwind City;5000;OPEN;" .. CLOCK, "Providermax")
+local offers = PP.Discovery.ListFor("SUMMON", "zone:Stormwind City")
 check(#offers == 1 and offers[1].provider == "Providermax" and offers[1].confidence == 0,
   "discovery: a provider's own advert is first-hand")
 
-Receive("1;GSP;Farfred;SUMMON;stormwind;4000;OPEN;" .. CLOCK, "Gossiper")
-offers = PP.Discovery.ListFor("SUMMON", "stormwind")
+Receive("1;ADV;SUMMON;zone:Westfall;100;OPEN;" .. CLOCK, "Westfallwarlock")
+local westfallOffers = PP.Discovery.ListFor("SUMMON", "zone:Westfall")
+check(#westfallOffers == 1 and westfallOffers[1].provider == "Westfallwarlock",
+  "discovery: summon advertisements can target any valid zone")
+local westfallPlace = PP.Places.Resolve("SUMMON", "zone:Westfall")
+ZONE = "The Barrens"
+check(not PP.AtPlace(westfallPlace),
+  "destinations: custom summon arrivals do not match a different zone")
+ZONE = "Westfall"
+check(PP.AtPlace(westfallPlace),
+  "destinations: custom summon arrivals match the advertised zone")
+ZONE = "Stormwind City"
+local summonDestinations = PP.Discovery.DestinationsFor("SUMMON")
+local knowsWestfall = false
+for _, place in ipairs(summonDestinations) do
+  if place.id == "zone:Westfall" and place.name == "Westfall" then
+    knowsWestfall = true
+  end
+end
+check(knowsWestfall,
+  "discovery: summon destination picker includes zones learned from offers")
+Receive("1;ADV;PORTAL;zone:Westfall;100;OPEN;" .. CLOCK, "Westfallmage")
+check(#PP.Discovery.ListFor("PORTAL", "zone:Westfall") == 0,
+  "discovery: Mage portal advertisements reject non-portal destinations")
+Receive("1;ADV;PORTAL;portal:ironforge:Stormwind City;2500;OPEN;" .. CLOCK,
+  "Stormwindmage")
+local portalOffers = PP.Discovery.ListFor("PORTAL", "ironforge")
+check(#portalOffers == 1 and portalOffers[1].origin == "zone:Stormwind City",
+  "discovery: portal advertisements include the Mage's current zone")
+ReceiveLegacy("1;ADV;SUMMON;zone:Darkshore;300;OPEN;" .. CLOCK, "Legacywarlock")
+local legacyOffer = PP.Discovery.ListFor("SUMMON", "zone:Darkshore")
+check(#legacyOffer == 1 and legacyOffer[1].protocol == 1,
+  "discovery: previous-protocol summon offers remain discoverable")
+ReceiveLegacy("1;ADV;PORTAL;ironforge;250;OPEN;" .. CLOCK, "Legacymage")
+local legacyPortal = PP.Discovery.ListFor("PORTAL", "ironforge")
+check(#legacyPortal == 1 and legacyPortal[1].provider == "Stormwindmage",
+  "discovery: previous-protocol portals without a source zone are ignored")
+
+Receive("1;GSP;Farfred;SUMMON;zone:Stormwind City;4000;OPEN;" .. CLOCK, "Gossiper")
+offers = PP.Discovery.ListFor("SUMMON", "zone:Stormwind City")
 local farfred
 for _, offer in ipairs(offers) do
   if offer.provider == "Farfred" then
@@ -261,8 +331,8 @@ end
 check(farfred ~= nil and farfred.confidence == 1,
   "discovery: a gossiped offer is second-hand")
 
-Receive("1;GSP;Gossiper;SUMMON;stormwind;4000;OPEN;" .. CLOCK, "Gossiper")
-offers = PP.Discovery.ListFor("SUMMON", "stormwind")
+Receive("1;GSP;Gossiper;SUMMON;zone:Stormwind City;4000;OPEN;" .. CLOCK, "Gossiper")
+offers = PP.Discovery.ListFor("SUMMON", "zone:Stormwind City")
 local selfGossip = false
 for _, offer in ipairs(offers) do
   if offer.provider == "Gossiper" then
@@ -271,8 +341,8 @@ for _, offer in ipairs(offers) do
 end
 check(not selfGossip, "discovery: gossip naming its own sender is ignored (7.8)")
 
-Receive("1;ADV;SUMMON;stormwind;5000;CLOSED;" .. CLOCK, "Providermax")
-offers = PP.Discovery.ListFor("SUMMON", "stormwind")
+Receive("1;ADV;SUMMON;zone:Stormwind City;5000;CLOSED;" .. CLOCK, "Providermax")
+offers = PP.Discovery.ListFor("SUMMON", "zone:Stormwind City")
 local provGone = true
 for _, offer in ipairs(offers) do
   if offer.provider == "Providermax" then
@@ -282,7 +352,7 @@ end
 check(provGone, "discovery: a CLOSED advert withdraws the offer")
 
 PP.State.Block("Farfred")
-offers = PP.Discovery.ListFor("SUMMON", "stormwind")
+offers = PP.Discovery.ListFor("SUMMON", "zone:Stormwind City")
 check(#offers == 0, "discovery: my blocklist hides offers in my list only")
 PP.State.Unblock("Farfred")
 
@@ -290,8 +360,8 @@ PP.State.Unblock("Farfred")
 -- Booking, rider side: request, stranger interference, accept, arrive, rate
 -- ---------------------------------------------------------------------------
 
-Receive("1;ADV;SUMMON;stormwind;5000;OPEN;" .. CLOCK, "Providermax")
-offers = PP.Discovery.ListFor("SUMMON", "stormwind")
+Receive("1;ADV;SUMMON;zone:Stormwind City;5000;OPEN;" .. CLOCK, "Providermax")
+offers = PP.Discovery.ListFor("SUMMON", "zone:Stormwind City")
 local provOffer
 for _, offer in ipairs(offers) do
   if offer.provider == "Providermax" then
@@ -336,10 +406,56 @@ PP.Booking.RateLast(4)
 check(PP.State.MyRatingFor("Providermax") == 4,
   "rating: stored locally and feeds R4")
 
+-- A portal request is only possible while the rider is at the Mage's source.
+local portalOffer = portalOffers[1]
+ZONE = "Ironforge"
+check(PP.Booking.Request(portalOffer) == false,
+  "booking: portal requests are rejected when the rider is away from the Mage")
+ZONE = "Stormwind City"
+OUTBOX = {}
+check(PP.Booking.Request(portalOffer) == true, "booking: co-located rider can request a portal")
+Flush()
+local portalReq = FindSent("REQ", "Stormwindmage")
+check(portalReq ~= nil and portalReq[5] == portalRoute,
+  "booking: portal request carries both source zone and destination")
+if portalReq then
+  Receive("1;ACC;" .. portalReq[3], "Stormwindmage")
+  ZONE = "Ironforge"
+  PP.Booking.OnZoneChanged()
+  check(PP.Booking.MyRide() ~= nil and PP.Booking.MyRide().phase == "ACTIVE",
+    "booking: leaving the source after portal acceptance does not cancel the ride")
+  check(PP.Booking.ConfirmArrival() == true,
+    "booking: portal ride completes at its capital destination")
+end
+ZONE = "Stormwind City"
+Receive("2;ADV;PORTAL;portal:ironforge:Ironforge;2500;OPEN;" .. CLOCK,
+  "Stormwindmage")
+portalOffers = PP.Discovery.ListFor("PORTAL", "ironforge")
+check(#portalOffers == 1 and portalOffers[1].origin == "zone:Ironforge",
+  "discovery: a provider's newest source location replaces stale route listings")
+
+OUTBOX = {}
+check(PP.Booking.Request(legacyOffer[1]) == true,
+  "booking: previous-protocol summon offers remain requestable")
+Flush()
+local legacyReq = FindSent("REQ", "Legacywarlock")
+check(legacyReq ~= nil and legacyReq[1] == "1",
+  "booking: requests to previous-protocol offers use the matching wire version")
+if legacyReq then
+  ReceiveLegacy("1;ACC;" .. legacyReq[3], "Legacywarlock")
+  check(PP.Booking.MyRide() ~= nil and PP.Booking.MyRide().phase == "ACTIVE",
+    "booking: previous-protocol responses are accepted")
+  PP.Booking.CancelMine(0)
+end
+
 -- Decline marks a let-down on this rider's client only.
 OUTBOX = {}
+check(PP.Booking.Request({
+  provider = "Busybea", service = "SUMMON", dest = "zone:Tanaris",
+  fare = 100, state = "BUSY", confidence = 0,
+}) == false, "booking: busy offers cannot be requested")
 PP.Booking.Request({
-  provider = "Decliner", service = "SUMMON", dest = "gadgetzan",
+  provider = "Decliner", service = "SUMMON", dest = "zone:Tanaris",
   fare = 100, state = "OPEN", confidence = 0,
 })
 Flush()
@@ -351,7 +467,7 @@ check(PP.Booking.MyRide() == nil and PP.State.IsLetDown("Decliner"),
 -- Silence for 60 seconds is also a let-down.
 OUTBOX = {}
 PP.Booking.Request({
-  provider = "Slowpoke", service = "SUMMON", dest = "gadgetzan",
+  provider = "Slowpoke", service = "SUMMON", dest = "zone:Tanaris",
   fare = 100, state = "OPEN", confidence = 0,
 })
 PP.Booking.MyRide().sentAt = PP.Booking.MyRide().sentAt - (PP.ANSWER_TIMEOUT + 1)
@@ -362,7 +478,7 @@ check(PP.Booking.MyRide() == nil and PP.State.IsLetDown("Slowpoke"),
 -- A cancel is never a let-down.
 OUTBOX = {}
 PP.Booking.Request({
-  provider = "Politepaz", service = "SUMMON", dest = "gadgetzan",
+  provider = "Politepaz", service = "SUMMON", dest = "zone:Tanaris",
   fare = 100, state = "OPEN", confidence = 0,
 })
 Flush()
@@ -375,12 +491,39 @@ check(PP.Booking.MyRide() == nil and not PP.State.IsLetDown("Politepaz"),
 -- Booking, provider side: request in, accept out, arrival in, trip logged
 -- ---------------------------------------------------------------------------
 
-Receive("1;REQ;ride98;PORTAL;ironforge;2500", "Earlyrider")
+ZONE = ""
+check(PP.State.SetOffer("PORTAL", "ironforge", 2500) == false,
+  "provider: a portal offer cannot be saved without a current source zone")
+ZONE = "Stormwind City"
+check(PP.State.SetOffer("PORTAL", "ironforge", 2500),
+  "provider: a Mage portal offer can be saved for a supported destination")
+PP.DB.myOffer.origin = ""
+PP.State.Init()
+check(PP.DB.myOffer.origin == "zone:Stormwind City",
+  "state: legacy portal offers are migrated to the Mage's current source zone")
+PP.State.SetOfferState("OPEN")
+OUTBOX = {}
+PP.Discovery.Advertise()
+Flush()
+local portalAdvert = FindSent("ADV")
+check(portalAdvert ~= nil and portalAdvert[1] == "2"
+  and portalAdvert[4] == portalRoute,
+  "discovery: portal advertisements use protocol v2 and include their source zone")
+PP.State.SetOfferState("BUSY")
+Receive("1;REQ;busyRide;PORTAL;portal:ironforge:Stormwind City;2500", "Riderbusy")
+check(PP.Booking.incoming["busyRide"] == nil,
+  "provider: busy offers do not accept new bookings")
+PP.State.SetOfferState("OPEN")
+Receive("1;REQ;wrongSummonZone;SUMMON;zone:Westfall;100", "Riderwest")
+check(PP.Booking.incoming["wrongSummonZone"] == nil,
+  "provider: a Warlock ignores a summon request for another zone")
+
+Receive("1;REQ;ride98;PORTAL;portal:ironforge:Stormwind City;2500", "Earlyrider")
 Receive("1;ARR;ride98", "Earlyrider")
 check(PP.Booking.incoming["ride98"] ~= nil,
   "provider: arrival is ignored before the booking is accepted")
 
-Receive("1;REQ;ride99;PORTAL;ironforge;2500", "Ridersue")
+Receive("1;REQ;ride99;PORTAL;portal:ironforge:Stormwind City;2500", "Ridersue")
 check(PP.Booking.incoming["ride99"] ~= nil, "provider: a REQ lands in the incoming queue")
 OUTBOX = {}
 PP.Booking.Accept("ride99")
@@ -391,12 +534,25 @@ check(PP.Booking.incoming["ride99"] == nil, "provider: arrival closes the bookin
 local lastTrip = PP.DB.trips[#PP.DB.trips]
 check(lastTrip ~= nil and lastTrip.name == "Ridersue" and lastTrip.result == "COMPLETED",
   "provider: the completed trip is in my local trip log")
+Receive("1;REQ;wrongPortalOrigin;PORTAL;portal:ironforge:Westfall;2500",
+  "Riderwrongplace")
+check(PP.Booking.incoming["wrongPortalOrigin"] == nil,
+  "provider: portal requests must match the Mage's advertised source zone")
+Receive("1;REQ;movingMage;PORTAL;portal:ironforge:Stormwind City;2500", "Ridermoving")
+ZONE = "Ironforge"
+PP.Booking.Accept("movingMage")
+check(PP.Booking.incoming["movingMage"] == nil,
+  "provider: a Mage cannot accept a portal booking after leaving its source zone")
+PP.Discovery.OnZoneChanged()
+check(PP.DB.myOffer.state == "CLOSED",
+  "provider: a Mage's portal offer closes after a source-zone change")
+ZONE = "Stormwind City"
 
 -- ---------------------------------------------------------------------------
 -- Fares: zero is legal, and a saved fare is never rewritten (T3)
 -- ---------------------------------------------------------------------------
 
-PP.State.SetOffer("SUMMON", "stormwind", 0)
+PP.State.SetOffer("SUMMON", "zone:Stormwind City", 0)
 PP.State.SetOfferState("OPEN")
 OUTBOX = {}
 PP.Discovery.Advertise()
@@ -406,23 +562,59 @@ check(advFields ~= nil and advFields[5] == "0" and advFields[6] == "OPEN",
   "fares: a 0-copper offer advertises as 0")
 PP.State.Init() -- a "relog": structure is refilled, values are not touched
 check(PP.DB.myOffer.fare == 0, "fares: Init never rewrites a saved fare (T3)")
+check(PP.State.SetOffer("PORTAL", "zone:Westfall", 10) == false,
+  "fares: portal offers cannot save an arbitrary summon zone")
+check(PP.State.SetOffer("SUMMON", "zone:Westfall", 10) == false,
+  "destinations: Warlocks cannot save an offer for a different zone")
+
+PP.State.SetOffer("SUMMON", "zone:Stormwind City", 0)
+PP.State.SetOfferState("OPEN")
+ReceiveLegacy("1;REQ;legacyIncoming;SUMMON;zone:Stormwind City;0", "Oldrider")
+check(PP.Booking.incoming["legacyIncoming"] ~= nil,
+  "booking: previous-protocol summon requests are accepted")
+OUTBOX = {}
+PP.Booking.Accept("legacyIncoming")
+Flush()
+local legacyAccept = FindSent("ACC", "Oldrider")
+check(legacyAccept ~= nil and legacyAccept[1] == "1",
+  "booking: provider replies preserve the previous protocol version")
+ReceiveLegacy("1;ARR;legacyIncoming", "Oldrider")
+check(PP.Booking.incoming["legacyIncoming"] == nil,
+  "booking: previous-protocol arrival confirmations are honored")
+OUTBOX = {}
+Receive("1;REQ;oldZoneRide;SUMMON;zone:Stormwind City;0", "Riderold")
+check(PP.Booking.incoming["oldZoneRide"] ~= nil,
+  "destinations: a Warlock accepts requests for the current offered zone")
+ZONE = "Ironforge"
+PP.Booking.OnZoneChanged()
+PP.Discovery.OnZoneChanged()
+Flush()
+local closedSummon = FindSent("ADV")
+check(closedSummon ~= nil and closedSummon[4] == "zone:Stormwind City"
+  and closedSummon[6] == "CLOSED" and PP.DB.myOffer.state == "CLOSED",
+  "destinations: moving zones withdraws and closes an open summon offer")
+check(PP.Booking.incoming["oldZoneRide"] == nil,
+  "destinations: moving zones cancels pending summons for the old location")
+ZONE = "Stormwind City"
 
 -- Fare and state writes reject malformed values rather than persisting them.
-check(PP.State.SetOffer("SUMMON", "stormwind", -1) == false,
+check(PP.State.SetOffer("SUMMON", "zone:Stormwind City", -1) == false,
   "fares: negative fares are rejected")
-check(PP.State.SetOffer("SUMMON", "stormwind", 1.5) == false,
+check(PP.State.SetOffer("SUMMON", "zone:Stormwind City", 1.5) == false,
   "fares: fractional copper fares are rejected")
-check(PP.State.SetOffer("SUMMON", "stormwind", math.huge) == false,
+check(PP.State.SetOffer("SUMMON", "zone:Stormwind City", math.huge) == false,
   "fares: non-finite copper fares are rejected")
 check(PP.State.SetOfferState("UNKNOWN") == false,
   "availability: unknown states are rejected")
 
 -- Malformed provider requests are ignored before entering the queue.
+PP.State.SetOffer("SUMMON", "zone:Stormwind City", 0)
+PP.State.SetOfferState("OPEN")
 OUTBOX = {}
-Receive("1;REQ;badride;SUMMON;stormwind;-25", "Badfare")
+Receive("1;REQ;badride;SUMMON;zone:Stormwind City;-25", "Badfare")
 check(PP.Booking.incoming["badride"] == nil,
   "booking: malformed negative fares do not enter the provider queue")
-Receive("1;REQ;fractionride;SUMMON;stormwind;12.5", "Badfare")
+Receive("1;REQ;fractionride;SUMMON;zone:Stormwind City;12.5", "Badfare")
 check(PP.Booking.incoming["fractionride"] == nil,
   "booking: fractional copper fares do not enter the provider queue")
 
@@ -430,10 +622,10 @@ check(PP.Booking.incoming["fractionride"] == nil,
 -- Version news: believed only in aggregate (7.7)
 -- ---------------------------------------------------------------------------
 
-PP.Version.Note("Aone", "0.2.0")
-PP.Version.Note("Btwo", "0.2.0")
+PP.Version.Note("Aone", "0.4.0")
+PP.Version.Note("Btwo", "0.4.0")
 check(PP.DB.versionNoticeDay == 0, "version: two reports are not believed")
-PP.Version.Note("Cthree", "0.2.0")
+PP.Version.Note("Cthree", "0.4.0")
 check(PP.DB.versionNoticeDay == math.floor(CLOCK / 86400),
   "version: three distinct reporters trigger the one-line notice")
 local noticeSeen = false

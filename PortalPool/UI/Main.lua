@@ -12,6 +12,7 @@ UI.state = {
   tab = "RIDE",
   rideService = "SUMMON",
   rideDest = "stormwind",
+  rideSearch = "",
   driveService = nil,
   driveDest = nil,
   selectedOfferKey = nil,
@@ -19,6 +20,7 @@ UI.state = {
 
 local frame, ridePanel, drivePanel
 local rideDestButtons, driveDestButtons = {}, {}
+local rideDestinationScroll, rideDestinationContent, rideSearchBox
 local rideRows = {}
 local incomingRows = {}
 local shownOffers = {}
@@ -30,6 +32,7 @@ local fareGold, fareSilver, fareCopper
 local offerSummary, driveStatus, driveNote
 local rideTabBtn, driveTabBtn
 local sidebarRole, sidebarStatus
+local currentSummonBtn
 
 local COLORS = {
   bg = { 0.055, 0.065, 0.075, 0.98 },
@@ -48,13 +51,66 @@ local COLORS = {
 }
 
 local function OfferKey(offer)
-  return offer.provider .. "|" .. offer.service .. "|" .. offer.dest
+  return offer.provider .. "|" .. offer.service .. "|" .. offer.origin .. "|" .. offer.dest
 end
 
 local function SetBackdropColor(target, color)
   if target.SetBackdropColor then
     target:SetBackdropColor(unpack(color))
   end
+end
+
+local function FilterDestinations(places, query)
+  query = string.lower(string.gsub(query or "", "^%s*(.-)%s*$", "%1"))
+  if query == "" then
+    return places
+  end
+  local out = {}
+  for _, place in ipairs(places) do
+    if string.find(string.lower(place.name), query, 1, true)
+      or string.find(string.lower(place.id), query, 1, true) then
+      out[#out + 1] = place
+    end
+  end
+  return out
+end
+
+local function PortalDestinationsForSearch(query)
+  local destinations = FilterDestinations(PP.PortalPlaces, query)
+  query = string.lower(string.gsub(query or "", "^%s*(.-)%s*$", "%1"))
+  if query == "" then
+    return destinations
+  end
+  local seen = {}
+  for _, place in ipairs(destinations) do
+    seen[place.id] = true
+  end
+  for _, offer in ipairs(PP.Discovery.AllOffers()) do
+    local origin = PP.Places.Resolve("SUMMON", offer.origin)
+    if offer.service == PP.SERVICE.PORTAL and origin
+      and string.find(string.lower(origin.name), query, 1, true) then
+      local destination = PP.Places.Resolve("PORTAL", offer.dest)
+      if destination and not seen[destination.id] then
+        seen[destination.id] = true
+        destinations[#destinations + 1] = destination
+      end
+    end
+  end
+  table.sort(destinations, function(a, b) return a.name < b.name end)
+  return destinations
+end
+
+local function PortalOfferMatchesSearch(offer, query)
+  query = string.lower(string.gsub(query or "", "^%s*(.-)%s*$", "%1"))
+  if query == "" then
+    return true
+  end
+  local origin = PP.Places.Resolve("SUMMON", offer.origin)
+  local destination = PP.Places.Resolve("PORTAL", offer.dest)
+  return (origin and string.find(string.lower(origin.name), query, 1, true) ~= nil)
+    or (destination and (
+      string.find(string.lower(destination.name), query, 1, true) ~= nil
+      or string.find(string.lower(destination.id), query, 1, true) ~= nil))
 end
 
 local function MakeBackdrop(parent, inset, color)
@@ -139,34 +195,56 @@ local function PaintSegment(buttons, selectedId)
   end
 end
 
-local function MakeDestinationGrid(parent, x, y, onPick)
-  local buttons = {}
+local function UpdateDestinationGrid(buttons, parent, x, y, places, onPick)
+  local visible = {}
   local cardW, cardH = 106, 42
-  for i, place in ipairs(PP.Places) do
+  if parent == rideDestinationContent then
+    local height = math.max(300, math.ceil(#places / 3) * 48)
+    if parent.destinationHeight ~= height then
+      parent.destinationHeight = height
+      parent:SetHeight(height)
+      if rideDestinationScroll.UpdateScrollChildRect then
+        rideDestinationScroll:UpdateScrollChildRect()
+      end
+    end
+  end
+  for i, place in ipairs(places) do
     local col = (i - 1) % 3
     local row = math.floor((i - 1) / 3)
-    local btn = CreateFrame("Button", nil, parent, "BackdropTemplate")
-    btn:SetSize(cardW, cardH)
+    local btn = buttons[place.id]
+    if not btn then
+      btn = CreateFrame("Button", nil, parent, "BackdropTemplate")
+      btn:SetSize(cardW, cardH)
+      MakeBackdrop(btn, 0, COLORS.panel2)
+      btn.name = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+      btn.name:SetPoint("TOPLEFT", btn, "TOPLEFT", 8, -7)
+      btn.name:SetWidth(cardW - 16)
+      btn.name:SetJustifyH("LEFT")
+      btn.faction = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+      btn.faction:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 8, 6)
+      btn.faction:SetTextColor(unpack(COLORS.faint))
+      btn:SetScript("OnClick", function(self)
+        onPick(self.placeId)
+      end)
+      buttons[place.id] = btn
+    end
     btn:SetPoint("TOPLEFT", parent, "TOPLEFT", x + col * 112, y - row * 48)
-    MakeBackdrop(btn, 0, COLORS.panel2)
     btn.placeId = place.id
-
-    local name = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    name:SetPoint("TOPLEFT", btn, "TOPLEFT", 8, -7)
-    name:SetWidth(cardW - 16)
-    name:SetJustifyH("LEFT")
-    name:SetText(place.name)
-
-    local faction = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    faction:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 8, 6)
-    faction:SetText(place.faction)
-    faction:SetTextColor(unpack(COLORS.faint))
-
-    btn:SetScript("OnClick", function(self)
-      onPick(self.placeId)
-    end)
-    buttons[place.id] = btn
+    btn.name:SetText(place.name)
+    btn.faction:SetText(place.faction or "")
+    btn:Show()
+    visible[place.id] = true
   end
+  for id, btn in pairs(buttons) do
+    if not visible[id] then
+      btn:Hide()
+    end
+  end
+end
+
+local function MakeDestinationGrid(parent, x, y, places, onPick)
+  local buttons = {}
+  UpdateDestinationGrid(buttons, parent, x, y, places, onPick)
   return buttons
 end
 
@@ -203,8 +281,26 @@ local function BuildRidePanel()
   ridePanel = CreateFrame("Frame", nil, frame)
   ridePanel:SetAllPoints(frame)
 
-  MakeText(ridePanel, "DESTINATION", "small", 190, -72, 160)
-  rideDestButtons = MakeDestinationGrid(ridePanel, 190, -96, function(id)
+  MakeText(ridePanel, "SEARCH ZONES, CAPITALS OR MAGE LOCATION", "small", 190, -72, 350)
+  rideSearchBox = CreateFrame("EditBox", nil, ridePanel, "BackdropTemplate")
+  rideSearchBox:SetSize(350, 30)
+  rideSearchBox:SetPoint("TOPLEFT", ridePanel, "TOPLEFT", 180, -91)
+  MakeBackdrop(rideSearchBox, 8, COLORS.panel)
+  rideSearchBox:SetFontObject("GameFontNormal")
+  rideSearchBox:SetTextInsets(8, 8, 0, 0)
+  rideSearchBox:SetAutoFocus(false)
+  rideSearchBox:SetText(UI.state.rideSearch)
+  rideSearchBox:SetScript("OnTextChanged", function(self)
+    UI.state.rideSearch = self:GetText() or ""
+    UI.Refresh()
+  end)
+  rideDestinationScroll = CreateFrame("ScrollFrame", nil, ridePanel, "UIPanelScrollFrameTemplate")
+  rideDestinationScroll:SetSize(350, 260)
+  rideDestinationScroll:SetPoint("TOPLEFT", ridePanel, "TOPLEFT", 180, -130)
+  rideDestinationContent = CreateFrame("Frame", nil, rideDestinationScroll)
+  rideDestinationContent:SetSize(330, 300)
+  rideDestinationScroll:SetScrollChild(rideDestinationContent)
+  rideDestButtons = MakeDestinationGrid(rideDestinationContent, 0, 0, {}, function(id)
     UI.state.rideDest = id
     UI.state.selectedOfferKey = nil
     UI.Refresh()
@@ -217,6 +313,11 @@ local function BuildRidePanel()
   }
   local rideServiceButtons = MakeSegment(ridePanel, rideServices, 536, -96, 156, 38, function(id)
     UI.state.rideService = id
+    if id == "PORTAL" and not PP.Places.IsValidDestination("PORTAL", UI.state.rideDest) then
+      UI.state.rideDest = PP.PortalPlaces[1].id
+    elseif id == "SUMMON" and not PP.Places.IsValidDestination("SUMMON", UI.state.rideDest) then
+      UI.state.rideDest = PP.Places.CurrentSummonDestination()
+    end
     UI.state.selectedOfferKey = nil
     UI.Refresh()
   end)
@@ -324,15 +425,25 @@ local function BuildDrivePanel()
     { id = "PORTAL", label = "Portal" },
   }, 16, -72, 300, 38, function(id)
     UI.state.driveService = id
+    if id == "SUMMON" then
+      UI.state.driveDest = PP.Places.CurrentSummonDestination()
+    elseif not PP.Places.IsValidDestination("PORTAL", UI.state.driveDest) then
+      UI.state.driveDest = PP.PortalPlaces[1].id
+    end
     UI.Refresh()
   end)
   drivePanel.driveServiceButtons = driveServiceButtons
 
   MakeText(left, "DESTINATION", "small", 16, -126, 300)
-  driveDestButtons = MakeDestinationGrid(left, 16, -150, function(id)
+  driveDestButtons = MakeDestinationGrid(left, 16, -150, PP.PortalPlaces, function(id)
     UI.state.driveDest = id
     UI.Refresh()
   end)
+  currentSummonBtn = MakeButton(left, "Summon at current zone", 300, 42, 16, -150, function()
+    UI.state.driveDest = PP.Places.CurrentSummonDestination()
+    UI.Refresh()
+  end, true)
+  drivePanel.destinationParent = left
 
   MakeText(left, "FARE", "small", 16, -306, 300)
   fareGold = MakeFareBox(left, 16, -328, 92)
@@ -481,9 +592,16 @@ function UI.Create()
   elseif class == "MAGE" then
     UI.state.driveService = "PORTAL"
   end
+  UI.state.rideDest = PP.Places.CurrentSummonDestination() or PP.PortalPlaces[1].id
   local mine = PP.DB.myOffer
-  UI.state.driveDest = mine.dest or "stormwind"
   if mine.service then UI.state.driveService = mine.service end
+  if UI.state.driveService == "SUMMON" then
+    UI.state.driveDest = PP.Places.CurrentSummonDestination() or mine.dest
+  elseif PP.Places.IsValidDestination("PORTAL", mine.dest) then
+    UI.state.driveDest = mine.dest
+  else
+    UI.state.driveDest = PP.PortalPlaces[1].id
+  end
 
   fareGold:SetText(tostring(math.floor((mine.fare or 0) / 10000)))
   fareSilver:SetText(tostring(math.floor(((mine.fare or 0) % 10000) / 100)))
@@ -499,8 +617,11 @@ end
 -- ---------------------------------------------------------------------------
 
 function UI.SaveOfferFromPanel()
+  if UI.state.driveService == "SUMMON" then
+    UI.state.driveDest = PP.Places.CurrentSummonDestination()
+  end
   if not UI.state.driveService or not UI.state.driveDest then
-    PP.Print("Pick a service and a destination first.")
+    PP.Print("A valid service and destination are required.")
     return
   end
   local g = tonumber(fareGold:GetText()) or 0
@@ -519,12 +640,20 @@ function UI.SaveOfferFromPanel()
     PP.Print("Enter a valid fare in gold, silver, and copper.")
     return
   end
+  local mine = PP.DB.myOffer
+  if (mine.state == "OPEN" or mine.state == "BUSY")
+    and (mine.service ~= UI.state.driveService or mine.dest ~= UI.state.driveDest
+      or (mine.service == PP.SERVICE.PORTAL
+        and mine.origin ~= PP.Places.CurrentSummonDestination())) then
+    PP.Discovery.Withdraw()
+  end
   if not PP.State.SetOffer(UI.state.driveService, UI.state.driveDest, fare) then
-    PP.Print("Could not save that offer.")
+    PP.Print("Could not save that offer. Check the service and destination.")
     return
   end
   PP.Print("offer saved: " .. string.lower(UI.state.driveService) .. " to "
-    .. PP.PlacesById[UI.state.driveDest].name .. " for " .. PP.FormatMoney(fare) .. ".")
+    .. PP.Places.Resolve(UI.state.driveService, UI.state.driveDest).name
+    .. " for " .. PP.FormatMoney(fare) .. ".")
   if PP.DB.myOffer.state == "OPEN" or PP.DB.myOffer.state == "BUSY" then
     PP.Discovery.Advertise()
   end
@@ -533,7 +662,10 @@ end
 
 function UI.SetAvailability(state)
   local mine = PP.DB.myOffer
-  if state ~= "CLOSED" and (not mine.service or not mine.dest) then
+  if state ~= "CLOSED" and (not mine.service or not mine.dest
+    or mine.service ~= UI.state.driveService or mine.dest ~= UI.state.driveDest
+    or (mine.service == PP.SERVICE.PORTAL
+      and mine.origin ~= PP.Places.CurrentSummonDestination())) then
     PP.Print("Save an offer first, then set availability.")
     return
   end
@@ -571,9 +703,54 @@ end
 
 function UI.Refresh()
   if not frame then return end
+  local rideDestinations
+  if UI.state.rideService == "PORTAL" then
+    rideDestinations = PortalDestinationsForSearch(UI.state.rideSearch)
+  else
+    rideDestinations = FilterDestinations(
+      PP.Discovery.DestinationsFor("SUMMON"), UI.state.rideSearch)
+  end
+  local selectedDestination = false
+  for _, place in ipairs(rideDestinations) do
+    if place.id == UI.state.rideDest then
+      selectedDestination = true
+      break
+    end
+  end
+  if not selectedDestination then
+    UI.state.rideDest = rideDestinations[1] and rideDestinations[1].id or nil
+    UI.state.selectedOfferKey = nil
+  end
+  UpdateDestinationGrid(rideDestButtons, rideDestinationContent, 0, 0, rideDestinations, function(id)
+    UI.state.rideDest = id
+    UI.state.selectedOfferKey = nil
+    UI.Refresh()
+  end)
   PaintDestinationGrid(rideDestButtons, UI.state.rideDest)
   PaintSegment(ridePanel.rideServiceButtons, UI.state.rideService)
-  PaintDestinationGrid(driveDestButtons, UI.state.driveDest)
+  local offeringSummon = UI.state.driveService == "SUMMON"
+  local currentSummonDest = PP.Places.CurrentSummonDestination()
+  if currentSummonDest then
+    UI.state.driveDest = offeringSummon and currentSummonDest or UI.state.driveDest
+  end
+  local currentSummonPlace = currentSummonDest
+    and PP.Places.Resolve("SUMMON", currentSummonDest)
+  currentSummonBtn.label:SetText(currentSummonPlace
+    and ("Summon at " .. currentSummonPlace.name)
+    or "Summon location unavailable")
+  if offeringSummon then
+    currentSummonBtn:Show()
+    UpdateDestinationGrid(driveDestButtons, drivePanel.destinationParent, 16, -150,
+      {}, function() end)
+  else
+    currentSummonBtn:Hide()
+    UpdateDestinationGrid(driveDestButtons, drivePanel.destinationParent, 16, -150,
+      PP.PortalPlaces, function(id)
+        UI.state.driveDest = id
+        UI.Refresh()
+      end)
+    PaintDestinationGrid(driveDestButtons, UI.state.driveDest)
+  end
   PaintSegment(drivePanel.driveServiceButtons, UI.state.driveService)
 
   local _, class = UnitClass("player")
@@ -590,8 +767,27 @@ function UI.Refresh()
     ratingFor = function(name) return PP.State.MyRatingFor(name) end,
     isLetDown = function(name) return PP.State.IsLetDown(name) end,
   }
-  shownOffers = PP.Rank.SortOffers(
-    PP.Discovery.ListFor(UI.state.rideService, UI.state.rideDest), ctx)
+  local matchingOffers = PP.Discovery.ListFor(UI.state.rideService, UI.state.rideDest)
+  if UI.state.rideService == PP.SERVICE.PORTAL then
+    local searched = {}
+    for _, offer in ipairs(matchingOffers) do
+      if PortalOfferMatchesSearch(offer, UI.state.rideSearch) then
+        searched[#searched + 1] = offer
+      end
+    end
+    matchingOffers = searched
+  end
+  shownOffers = PP.Rank.SortOffers(matchingOffers, ctx)
+  local selectedOffer
+  for _, offer in ipairs(shownOffers) do
+    if OfferKey(offer) == UI.state.selectedOfferKey then
+      selectedOffer = offer
+      break
+    end
+  end
+  if not selectedOffer then
+    UI.state.selectedOfferKey = nil
+  end
 
   ridePanel.offerHead.count:SetText(#shownOffers .. (#shownOffers == 1 and " offer" or " offers"))
 
@@ -616,18 +812,29 @@ function UI.Refresh()
   end
 
   local ride = PP.Booking.MyRide()
-  local hasSelection = UI.state.selectedOfferKey ~= nil
-  if hasSelection and not ride then requestBtn:Show() else requestBtn:Hide() end
+  local hasSelection = selectedOffer ~= nil
+  local atPortalOrigin = hasSelection
+    and selectedOffer.service == PP.SERVICE.PORTAL
+    and selectedOffer.origin == PP.Places.CurrentSummonDestination()
+  if hasSelection and selectedOffer.state == "OPEN" and not ride
+    and (selectedOffer.service ~= PP.SERVICE.PORTAL or atPortalOrigin) then
+    requestBtn:Show()
+  else
+    requestBtn:Hide()
+  end
   if ride then cancelBtn:Show() else cancelBtn:Hide() end
   local atDestination = ride and ride.phase == "ACTIVE"
-    and PP.AtPlace(PP.PlacesById[ride.dest])
+    and PP.AtPlace(PP.Places.Resolve(ride.service, ride.dest))
   if atDestination then arrivalBtn:Show() else arrivalBtn:Hide() end
   if hasSelection and not ride then blockBtn:Show() else blockBtn:Hide() end
 
   if ride then
-    local place = PP.PlacesById[ride.dest]
+    local place = PP.Places.Resolve(ride.service, ride.dest)
+    local route = ride.service == PP.SERVICE.PORTAL
+      and (string.sub(ride.origin or "", 6) .. " -> ")
+      or ""
     rideStatus:SetText("RIDE WITH " .. string.upper(ride.provider))
-    rideActionStatus:SetText((place and place.name or ride.dest) .. "  /  "
+    rideActionStatus:SetText(route .. (place and place.name or ride.dest) .. "  /  "
       .. PP.FormatMoney(ride.fare) .. "  /  "
       .. (ride.phase == "OUTBOUND" and "Waiting for answer"
         or ("Accepted" .. (ride.stage and "  /  " .. string.lower(ride.stage) or ""))))
@@ -635,13 +842,24 @@ function UI.Refresh()
     rideStatus:SetText("NO OFFERS KNOWN")
     rideActionStatus:SetText("Learn offers around guildmates and group members.")
   elseif hasSelection then
-    local selected
-    for _, offer in ipairs(shownOffers) do
-      if OfferKey(offer) == UI.state.selectedOfferKey then selected = offer; break end
-    end
-    if selected then
-      rideStatus:SetText("SELECTED: " .. string.upper(selected.provider))
-      rideActionStatus:SetText(PP.FormatMoney(selected.fare) .. " owed if the booking is accepted.")
+    rideStatus:SetText("SELECTED: " .. string.upper(selectedOffer.provider))
+    if selectedOffer.service == PP.SERVICE.PORTAL then
+      local origin = PP.Places.Resolve("SUMMON", selectedOffer.origin)
+      local destination = PP.Places.Resolve("PORTAL", selectedOffer.dest)
+      local route = "Meet Mage in " .. (origin and origin.name or selectedOffer.origin)
+        .. " -> portal to " .. (destination and destination.name or selectedOffer.dest) .. ". "
+      if not atPortalOrigin then
+        rideActionStatus:SetText(route .. "Travel there before requesting.")
+      elseif selectedOffer.state == "OPEN" then
+        rideActionStatus:SetText(route .. PP.FormatMoney(selectedOffer.fare)
+          .. " owed if the booking is accepted.")
+      else
+        rideActionStatus:SetText("This provider is busy; choose an open offer.")
+      end
+    else
+      rideActionStatus:SetText(selectedOffer.state == "OPEN"
+        and (PP.FormatMoney(selectedOffer.fare) .. " owed if the booking is accepted.")
+        or "This provider is busy; choose an open offer.")
     end
   else
     rideStatus:SetText("CHOOSE A PROVIDER")
@@ -662,7 +880,11 @@ function UI.Refresh()
 
   local mine = PP.DB.myOffer
   if mine.service and mine.dest then
-    offerSummary:SetText(PP.PlacesById[mine.dest].name .. "\n"
+    local place = PP.Places.Resolve(mine.service, mine.dest)
+    local route = mine.service == PP.SERVICE.PORTAL
+      and ("From " .. (string.sub(mine.origin or "", 6) or "") .. " -> ")
+      or ""
+    offerSummary:SetText(route .. (place and place.name or mine.dest) .. "\n"
       .. PP.FormatMoney(mine.fare) .. "\n\n"
       .. string.upper(mine.service))
   else
@@ -685,9 +907,12 @@ function UI.Refresh()
     local incoming = shownIncoming[i]
     if incoming then
       row:Show()
-      local place = PP.PlacesById[incoming.dest]
+      local place = PP.Places.Resolve(incoming.service, incoming.dest)
+      local route = incoming.service == PP.SERVICE.PORTAL
+        and (string.sub(incoming.origin or "", 6) .. " -> ")
+        or ""
       row.text:SetText(incoming.rider .. "  /  "
-        .. (place and place.name or incoming.dest) .. "  /  "
+        .. route .. (place and place.name or incoming.dest) .. "  /  "
         .. PP.FormatMoney(incoming.fare))
       if incoming.phase == "INBOUND" then
         row.accept:Show()

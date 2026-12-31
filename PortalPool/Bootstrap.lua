@@ -8,6 +8,8 @@ local frame = CreateFrame("Frame")
 frame:RegisterEvent("ADDON_LOADED")
 frame:RegisterEvent("PLAYER_LOGIN")
 frame:RegisterEvent("TRADE_SHOW")
+frame:RegisterEvent("ZONE_CHANGED")
+frame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 
 local secondAcc = 0
 frame:SetScript("OnUpdate", function(_, elapsed)
@@ -32,9 +34,17 @@ frame:SetScript("OnEvent", function(_, event, arg1)
     PP.Transport.Init()
     PP.UI.Create()
   elseif event == "PLAYER_LOGIN" then
+    PP.Discovery.OnZoneChanged()
+    PP.Booking.OnZoneChanged()
     PP.Discovery.ArmHello()
   elseif event == "TRADE_SHOW" then
     PP.Booking.OnTradeShow()
+  elseif event == "ZONE_CHANGED" or event == "ZONE_CHANGED_NEW_AREA" then
+    if PP.DB then
+      PP.Discovery.OnZoneChanged()
+      PP.Booking.OnZoneChanged()
+      PP.UI.Refresh()
+    end
   end
 end)
 

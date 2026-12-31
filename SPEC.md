@@ -1,6 +1,6 @@
 # PortalPool — Specification
 
-**Version:** 0.1 (DRAFT — for review; nothing in this document is final until v1.0 is approved)
+**Version:** 0.2 (DRAFT — for review; nothing in this document is final until v1.0 is approved)
 **Date:** 2026-12-31
 **Status:** Draft spec. This document is the binding contract for any PortalPool build. Changes require a version bump of this spec and a changelog entry in §14. No rule changes mid-release.
 **License of the future code:** GNU GPL-3.0 (see §11).
@@ -51,9 +51,9 @@ These rules override any other section. A build that violates one is not PortalP
 
 4.1 **Rider.** Any character with PortalPool installed. Needs no class requirement.
 
-4.2 **Summoner.** A Warlock who knows Ritual of Summoning. Registers offers per destination (§5.1). A summon requires two clickers at cast time; PortalPool coordinates asking, it does not conjure clickers.
+4.2 **Summoner.** A Warlock who knows Ritual of Summoning. Registers an offer for the zone where the Warlock is currently standing (§5.1). A summon requires two nearby clickers at cast time; PortalPool coordinates asking, it does not conjure clickers.
 
-4.3 **Portal Mage.** A Mage who knows the relevant Portal spell. Registers offers per destination (§5.1).
+4.3 **Portal Mage.** A Mage who knows the relevant Portal spell. Registers offers only for destinations supported by the Mage's learned Portal spells (§5.1); the offer is also bound to the zone where the Mage is standing.
 
 4.4 One character may hold both provider roles only if it has both classes' spells (in practice: one role per character). A player may ride and provide on different characters; roles are per-character state.
 
@@ -63,19 +63,19 @@ These rules override any other section. A build that violates one is not PortalP
 
 ### 5.1 Offer a ride (provider)
 
-1. Provider opens the Drive panel and selects service type (Summon or Portal), destination (from the places table, §8.3), and fare in copper (0 allowed; see T3).
+1. Provider opens the Drive panel and selects service type (Summon or Portal), destination, and fare in copper (0 allowed; see T3). A Summon offer is automatically for the zone where the Warlock is standing. A Portal offer must use one of the static destinations the Mage's Portal spells support (§8.3) and is bound to the Mage's current zone.
 2. Provider sets availability: **Open** (accepting bookings now), **Busy** (in service; visible, not bookable), or **Closed** (not advertised).
 3. While Open or Busy, the client advertises per §7.3–7.4. Closing, logging out, or the offer expiring (30 minutes without refresh) ends the advertisement.
 
 ### 5.2 Request a ride (rider)
 
-1. Rider opens the Ride panel, selects a destination and service type.
+1. Rider opens the Ride panel, chooses Summon or Portal, and may filter destinations by typing a zone or capital name. For portals, the rider selects a supported portal destination and a Mage offer advertising that destination and source zone; the rider must be in that source zone to request it. For summons, the rider selects among zones with currently known summon offers.
 2. The client lists matching offers ranked by §6, showing for each: provider name, fare (exact, as set — the compared fare *is* the shown fare), availability state, and first-hand/second-hand confidence (§6.2, input R2).
 3. Rider selects one offer and confirms the fare shown. **The fare confirmed is the fare owed**; the booking message (§7.6) carries it, and neither side's client may present a different number later.
 
 ### 5.3 Accept / decline (provider)
 
-1. The provider's client presents the booking (rider name, destination, fare). Provider accepts or declines; no auto-accept in v1.0.
+1. The provider's client presents the booking (rider name, route, fare). For a portal, both Mage and rider must be in the advertised source zone to request and accept the booking. Provider accepts or declines; no auto-accept in v1.0.
 2. On accept: the provider invites the rider to a group (the provider's click; the addon prepares, the player sends). For summons, the provider gathers two clickers by ordinary means; PortalPool shows a clicker checklist only.
 3. Declines and timeouts (60 seconds unanswered) return the rider to the list with the offer marked as let-down *for that rider only* (§6.2, input R5).
 
@@ -128,11 +128,11 @@ After a confirmed arrival, the rider may rate the provider 1–5. Ratings are st
 
 7.3 **Discovery without names.** A client learns providers from: (a) advertisements overheard on the discovery transport; (b) gossip: clients exchange compact provider tables with peers they are grouped/guilded with or who answer a discovery hello sent to *players the client has actually encountered* (group members, guild roster, recent booking counterparties). No client ships with, or is ever given, a list of strangers to contact. A brand-new install on an empty network sees an empty list until it encounters peers — this cold-start cost is accepted as the price of T2 (see Q5).
 
-7.4 **Advertisement message** (provider → network): protocol version, service type, destination id, fare (copper), state, timestamp. No other fields. In particular: no lifetime counts, no titles, no marks of any kind.
+7.4 **Advertisement message** (provider → network): protocol version, service type, destination, fare (copper), state, timestamp. No other fields. Protocol v2 Portal destinations are `portal:<capital-id>:<origin-zone-text>`, binding a supported capital to the Mage's current zone; a Summon destination is `zone:` followed by the current zone text reported by the game (at most 80 bytes, with no semicolon, pipe, or control characters). Protocol v1 remains accepted for Summons; its Portal offers are ignored because they do not carry a source zone. Zone text is game-provided location data, not a provider-entered name. In particular: no lifetime counts, no titles, no marks of any kind.
 
-7.5 **Message discipline.** All outbound traffic passes through one rate-limited queue (token bucket; parameters fixed in code and listed in an appendix at v1.0). Maximum message length and field encodings are fixed by the protocol appendix. Free-text fields are not carried by the protocol in v1.0 except a provider's service name, which is length-capped (24 characters) and subject to no content rules (T4).
+7.5 **Message discipline.** All outbound traffic passes through one rate-limited queue (token bucket; parameters fixed in code and listed in an appendix at v1.0). Maximum message length and field encodings are fixed by the protocol appendix. User-entered free text is not carried by the protocol in v1.0 except a provider's service name, which is length-capped (24 characters) and subject to no content rules (T4). The bounded Summon zone text in §7.4 is read from the game API and is not user-entered.
 
-7.6 **Booking messages:** request (rider → provider: ride id, destination, fare as seen), accept, decline, stage (invited / casting / ready), cancel (either direction), arrival (rider → provider). Ride ids are random per booking; messages about a ride are honored only from that ride's counterparty.
+7.6 **Booking messages:** request (rider → provider: ride id, route destination as advertised, fare as seen), accept, decline, stage (invited / casting / ready), cancel (either direction), arrival (rider → provider). Protocol v2 Portal requests carry the encoded source zone and capital and are accepted only while both parties remain in that source zone. Ride ids are random per booking; messages about a ride are honored only from that ride's counterparty.
 
 7.7 **Version news.** A client may note "a newer PortalPool exists" only when the same newer version has been reported by **three or more distinct players** in 24 hours, or when the user checks the distribution page. No single report — from anyone — is believed. Update notices are one dismissible line, at most once per day.
 
@@ -144,7 +144,7 @@ After a confirmed arrival, the rider may rate the provider 1–5. Ratings are st
 
 8.2 Nothing in §8.1 leaves the client except as the protocol requires during a booking with that counterparty.
 
-8.3 The places table (destinations) is static data shipped in the source: zone/city names and ids only — game data, no player data.
+8.3 Portal destinations are a static table shipped in the source: only the classic city destinations supported by Mage Portal spells are marked as portal destinations. A portal offer is additionally bound to the Mage's current zone, and the rider must meet the Mage there. Summon destinations are not restricted to the portal list; they use the Warlock's current zone text from the game API, encoded as specified in §7.4. No player data is used.
 
 8.4 Protected actions: PortalPool never calls a protected function in a way that acts for the player. Group invites, spell casts, trade confirmations, and summon acceptance are the player's own clicks; the addon may prepare UI affordances only where the API allows insecure preparation.
 
@@ -207,3 +207,5 @@ Per Blizzard's UI Add-On Development Policy (the rules that govern Forever):
 ## 14. Spec changelog
 
 - **v0.1 (2026-12-31):** Initial draft, written against `AUDIT.md` (Wuber 4.2.0). All sections provisional pending review; §13 lists the decisions that must be settled before v1.0.
+- **v0.2 (2026-12-31):** Clarified destination rules: Mage portals use supported capital-city destinations; Warlock summons use the Warlock's current zone. Ranking inputs changed: none.
+- **v0.3 (2026-12-31):** Bound portal offers to the Mage's current zone, required rider/provider co-location, added destination filtering in the Ride panel, and advanced the wire protocol to v2 while retaining v1 Summon compatibility.
