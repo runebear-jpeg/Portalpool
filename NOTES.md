@@ -124,3 +124,37 @@ invents a rule. Each item is a candidate for a spec amendment.
     acceptedAt when ACC activates a ride, so the existing 20-minute
     expiry clock works in both directions. Provider-side inbound requests
     also expire after the published 60-second answer timeout.
+
+21. **List paging (UI fix).** Only four offer rows fit above the Ride
+    panel's bottom panel; rows five and six rendered behind it. The
+    offer list now pages at four with prev/next controls in the offer
+    header and an "N offers · p/q" count when more than one page
+    exists. The Drive request queue pages the same way at two per
+    page with a page label, so the status count and the reachable
+    rows agree.
+
+22. **Drive fare reflow (UI fix).** The fare boxes and their unit
+    labels sat below the request-queue panel's top edge and were
+    drawn underneath it. The fare block moves up into the space
+    under the destination grid, and both Drive side panels end
+    exactly at the queue panel's top edge. No element is drawn
+    underneath another panel.
+
+23. **Drive class gate (UI fix).** Characters who are neither warlock
+    nor mage get an inert Drive panel: service/destination buttons,
+    availability, Save, and the fare boxes are disabled, and the save
+    and availability actions refuse with a printed reason. A listing
+    the character cannot perform must not be advertiseable. UI-level
+    only; State and the protocol are unchanged.
+
+24. **Backdrop repaint caching (UI fix).** StyleButton, the
+    destination grids, and the offer rows repaint their backdrops
+    only when their visual state actually changes, instead of on
+    every Refresh.
+
+25. **Fare sanity; frame position (UI fix).** The fare-validation
+    work already clamps silver and copper to 0–99 at save time, so
+    the stored fare is always normalized; no separate display
+    normalization is needed. Frame position is deliberately NOT
+    persisted: SPEC 8.1 fixes the PortalPoolDB shape, so remembering
+    the window position is a spec change, not a UI fix.
