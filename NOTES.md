@@ -1,6 +1,6 @@
 # PortalPool — Build Notes
 
-Readings taken where SPEC v0.1 (draft) was silent, ambiguous, or in
+Readings taken where SPEC v0.3 (draft) was silent, ambiguous, or in
 tension with itself, plus implementation choices the spec left open.
 Rule followed throughout: the most literal reading wins; nothing here
 invents a rule. Each item is a candidate for a spec amendment.
@@ -23,12 +23,20 @@ invents a rule. Each item is a candidate for a spec amendment.
    it. (T4 is unaffected: nothing is filtered; the field simply does not
    exist yet.)
 
-4. **Places table contents (8.3).** The spec requires a static
-   destinations table but does not enumerate it. v0.1 ships 12 classic
-   cities and hubs with PortalPool-local ids. Forever's new zones were
-   left out because their exact in-game zone text is unverified from
-   here, and arrival detection (5.4) matches on zone text. Adding them
-   is a data amendment once verified in-game.
+4. **Service-specific destinations (4.2, 4.3, 5.1, 8.3).** Mage
+   portals use the six classic capital destinations supported by their
+   Portal spells and are bound to the Mage's current zone. The wire
+   destination encodes both capital and source zone as
+   `portal:<capital-id>:<GetRealZoneText()>`; riders must be in that zone
+   to request the portal. Warlock summons use the current game zone,
+   encoded as `zone:<GetRealZoneText()>`; this lets summon offers work
+   outside the portal list without inventing a bundled list of every
+   zone. A zone change withdraws and closes either kind of active offer
+   and cancels bookings tied to the old location. The game-reported zone
+   text is carried as location data, not provider-authored text.
+   The route encoding is protocol v2; v1 Summon messages remain usable,
+   while v1 Portal offers are ignored because they cannot prove the Mage's
+   source zone.
 
 5. **Discovery transport (Q2).** Took the draft default: whispers plus
    guild/group channels. No hidden custom channel in v0.1.
@@ -103,20 +111,20 @@ invents a rule. Each item is a candidate for a spec amendment.
     no realm normalization. Self-consistent within a client, which is
     all v0.1's local data requires.
 
-19. **Ride offers paging (UI fix, PR #1 follow-up).** In the redesigned
-    layout only four offer rows fit above the bottom panel; rows five
-    and six rendered behind it, visible in the file's own coordinates.
-    The list now pages at four with prev/next controls in the offer
+19. **List paging (UI fix).** Only four offer rows fit above the Ride
+    panel's bottom panel; rows five and six rendered behind it. The
+    offer list now pages at four with prev/next controls in the offer
     header and an "N offers · p/q" count when more than one page
-    exists. The request queue pages the same way at two per page with
-    a page label, so the status count and the reachable rows agree.
+    exists. The Drive request queue pages the same way at two per
+    page with a page label, so the status count and the reachable
+    rows agree.
 
-20. **Drive layout reflow (UI fix).** The destination grid's fourth
-    row overlapped the fare controls, and the request-queue panel
-    covered the fare boxes' lower half. Drive now uses a compact
-    destination grid (smaller cards, tighter pitch), and both side
-    panels end exactly at the queue panel's top edge. No element is
-    drawn underneath another panel.
+20. **Drive fare reflow (UI fix).** The fare boxes and their unit
+    labels sat below the request-queue panel's top edge and were
+    drawn underneath it. The fare block moves up into the space
+    under the destination grid, and both Drive side panels end
+    exactly at the queue panel's top edge. No element is drawn
+    underneath another panel.
 
 21. **Drive class gate (UI fix).** Characters who are neither warlock
     nor mage get an inert Drive panel: service/destination buttons,
@@ -130,9 +138,9 @@ invents a rule. Each item is a candidate for a spec amendment.
     only when their visual state actually changes, instead of on
     every Refresh.
 
-23. **Fare normalization; frame position (UI fix).** Saving an offer
-    rewrites the fare boxes normalized (150 silver becomes 1 gold
-    50 silver in the boxes; the stored fare was already correct).
-    Frame position is deliberately NOT persisted: SPEC 8.1 fixes the
-    PortalPoolDB shape, so remembering the window position is a spec
-    change, not a UI fix.
+23. **Fare sanity; frame position (UI fix).** The fare-validation
+    work already clamps silver and copper to 0–99 at save time, so
+    the stored fare is always normalized; no separate display
+    normalization is needed. Frame position is deliberately NOT
+    persisted: SPEC 8.1 fixes the PortalPoolDB shape, so remembering
+    the window position is a spec change, not a UI fix.
