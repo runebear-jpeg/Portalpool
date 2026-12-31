@@ -1,0 +1,20 @@
+## Interface: 16001
+## Title: PortalPool
+## Notes: Two-sided booking for Warlock summons and Mage portals. No hidden priority: every input to the offer ranking is published in SPEC.md section 6, and the ranking code is one file, Net/Rank.lua.
+## Author: PortalPool contributors
+## Version: 0.1.0
+## SavedVariables: PortalPoolDB
+## AllowLoadGameType: forever
+## X-License: GPL-3.0-only
+## DefaultState: enabled
+
+Core\Core.lua
+Core\Places.lua
+Core\State.lua
+Net\Transport.lua
+Net\Rank.lua
+Net\Discovery.lua
+Net\Booking.lua
+Net\Version.lua
+UI\Main.lua
+Bootstrap.lua

@@ -1,0 +1,8 @@
+# Audit reference material only. Wuber's source is available upstream
+# (github.com/WuberAddon/wuber, GPL-3.0); AUDIT.md cites it. It is NOT
+# part of the PortalPool project and must never be committed.
+wuber-source/
+
+# Scratch
+__pycache__/
+*.zip
