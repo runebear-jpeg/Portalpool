@@ -65,6 +65,16 @@ local function IsState(value)
     or value == PP.STATE.CLOSED
 end
 
+-- Destinations travel encoded (SPEC 7.4): "zone:<zone name>" for summons,
+-- "portal:<dest id>:<origin zone name>" for portals, and bare place ids
+-- for previous-protocol summons. Membership in the places table is not a
+-- validity check; decode and route-check exactly as Discovery and Booking
+-- do (Places.DecodeDestination + Places.IsValidRoute).
+local function IsValidEncodedDestination(service, encoded, protocol)
+  local origin, dest = PP.Places.DecodeDestination(service, encoded, protocol)
+  return origin ~= nil and PP.Places.IsValidRoute(service, origin, dest)
+end
+
 local function ValidFields(fields, kind)
   local required = REQUIRED_FIELDS[kind]
   if not required then
@@ -81,17 +91,20 @@ local function ValidFields(fields, kind)
   end
 
   if kind == "ADV" then
-    return IsService(fields[3]) and PP.PlacesById[fields[4]] ~= nil
+    return IsService(fields[3])
+      and IsValidEncodedDestination(fields[3], fields[4], tonumber(fields[1]))
       and IsUnsignedInteger(fields[5]) and IsState(fields[6])
       and IsUnsignedInteger(fields[7])
   elseif kind == "HELLO" then
     return IsValidVersion(fields[3])
   elseif kind == "GSP" then
-    return IsService(fields[4]) and PP.PlacesById[fields[5]] ~= nil
+    return IsService(fields[4])
+      and IsValidEncodedDestination(fields[4], fields[5], tonumber(fields[1]))
       and IsUnsignedInteger(fields[6]) and IsState(fields[7])
       and IsUnsignedInteger(fields[8])
   elseif kind == "REQ" then
-    return IsService(fields[4]) and PP.PlacesById[fields[5]] ~= nil
+    return IsService(fields[4])
+      and IsValidEncodedDestination(fields[4], fields[5], tonumber(fields[1]))
       and IsUnsignedInteger(fields[6])
   elseif kind == "STG" then
     return fields[4] == "INVITED" or fields[4] == "CASTING"

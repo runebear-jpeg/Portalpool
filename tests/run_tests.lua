@@ -492,7 +492,7 @@ check(PP.Booking.MyRide() == nil and not PP.State.IsLetDown("Politepaz"),
 -- An accepted ride retains a real expiry clock and records an uncompleted trip.
 OUTBOX = {}
 PP.Booking.Request({
-  provider = "Expiryrider", service = "SUMMON", dest = "gadgetzan",
+  provider = "Expiryrider", service = "SUMMON", dest = "zone:Tanaris",
   fare = 100, state = "OPEN", confidence = 0,
 })
 Flush()
@@ -568,13 +568,17 @@ check(PP.DB.myOffer.state == "CLOSED",
   "provider: a Mage's portal offer closes after a source-zone change")
 ZONE = "Stormwind City"
 
-Receive("1;REQ;rideTimeout;SUMMON;stormwind;100", "Timeoutrider")
+PP.State.SetOffer("SUMMON", "zone:Stormwind City", 100)
+PP.State.SetOfferState("OPEN")
+Receive("1;REQ;rideTimeout;SUMMON;zone:Stormwind City;100", "Timeoutrider")
 PP.Booking.incoming["rideTimeout"].receivedAt = CLOCK - (PP.ANSWER_TIMEOUT + 1)
 PP.Booking.Tick()
 check(PP.Booking.incoming["rideTimeout"] == nil,
   "provider: unanswered inbound requests expire after 60 seconds")
 
-Receive("1;REQ;rideProviderExpiry;PORTAL;ironforge;2500", "Expiryprov")
+PP.State.SetOffer("PORTAL", "ironforge", 2500)
+PP.State.SetOfferState("OPEN")
+Receive("1;REQ;rideProviderExpiry;PORTAL;portal:ironforge:Stormwind City;2500", "Expiryprov")
 PP.Booking.Accept("rideProviderExpiry")
 PP.Booking.incoming["rideProviderExpiry"].acceptedAt =
   CLOCK - (PP.RIDE_EXPIRY + 1)
