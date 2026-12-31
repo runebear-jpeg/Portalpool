@@ -52,17 +52,20 @@ and why each rule above exists.
 
 ## Use
 
-- **Ride panel:** pick a service and destination; offers appear as your
-  client learns them from guild, group, and gossip. Select one, press
-  **Request ride**, wait for the provider to accept, take the summon or
-  portal when it comes, and press **Confirm arrival** once you are there.
-  Payment is a normal trade for the fare shown — the fare you confirmed
-  is the fare owed.
+- **Ride panel:** choose a service. Portal destinations are the classic
+  capital cities; summon destinations appear as your client learns open
+  offers for each zone from guild, group, and gossip. Select an offer,
+  press **Request ride**, wait for the provider to accept, take the
+  summon or portal when it comes, and press **Confirm arrival** once you
+  are there. Payment is a normal trade for the fare shown — the fare you
+  confirmed is the fare owed.
 - **Drive panel (Warlocks and Mages):** pick a service and destination,
   set a fare (0 is allowed), **Save offer**, then set availability to
-  **Open**. Incoming requests appear with Accept / Decline; after
-  accepting, invite the rider and cast as usual — the panel just tracks
-  the booking.
+  **Open**. Warlock summon offers are for the zone where the Warlock is
+  currently standing and close automatically on a zone change. Mage
+  portal offers are limited to the supported capital-city destinations.
+  Incoming requests appear with Accept / Decline; after accepting,
+  invite the rider and cast as usual — the panel just tracks the booking.
 - `/pp block <name>` hides a provider in your list only. It is never
   transmitted and affects nobody else.
 

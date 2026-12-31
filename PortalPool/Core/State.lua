@@ -111,7 +111,11 @@ function PP.State.SetOffer(service, dest, fare)
   if service ~= PP.SERVICE.SUMMON and service ~= PP.SERVICE.PORTAL then
     return false
   end
-  if not PP.PlacesById or not PP.PlacesById[dest] then
+  if not PP.Places.IsValidDestination(service, dest) then
+    return false
+  end
+  if service == PP.SERVICE.SUMMON
+    and dest ~= PP.Places.CurrentSummonDestination() then
     return false
   end
   fare = PP.PlainNumber(fare, nil)

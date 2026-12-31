@@ -47,6 +47,9 @@ end
 -- 1 = second-hand (gossip). TTL runs from local receipt, not the sender's
 -- clock (see NOTES.md).
 function PP.Discovery.StoreOffer(provider, service, dest, fare, state, confidence)
+  if not PP.Places.IsValidDestination(service, dest) then
+    return
+  end
   if provider == PP.MyName() then
     return -- my own offer is local state (State.myOffer), never network data
   end
@@ -107,6 +110,28 @@ function PP.Discovery.AllOffers()
   return out
 end
 
+function PP.Discovery.DestinationsFor(service)
+  PP.Discovery.Prune()
+  local seen, out = {}, {}
+  for _, offer in pairs(offers) do
+    if offer.service == service and not PP.State.IsBlocked(offer.provider)
+      and not seen[offer.dest] then
+      local place = PP.Places.Resolve(service, offer.dest)
+      if place then
+        seen[offer.dest] = true
+        out[#out + 1] = place
+      end
+    end
+  end
+  table.sort(out, function(a, b)
+    if a.name ~= b.name then
+      return a.name < b.name
+    end
+    return a.id < b.id
+  end)
+  return out
+end
+
 -- ---------------------------------------------------------------------------
 -- Advertising (SPEC 5.1, 7.4)
 -- ---------------------------------------------------------------------------
@@ -143,6 +168,21 @@ function PP.Discovery.Advertise()
     Broadcast(AdvertPayload())
   end
   nextAdvertAt = PP.Now() + PP.ADVERT_INTERVAL
+end
+
+function PP.Discovery.OnZoneChanged()
+  local mine = PP.DB.myOffer
+  if mine.service ~= PP.SERVICE.SUMMON
+    or (mine.state ~= PP.STATE.OPEN and mine.state ~= PP.STATE.BUSY) then
+    return
+  end
+  local currentDest = PP.Places.CurrentSummonDestination()
+  if currentDest == mine.dest then
+    return
+  end
+  PP.Discovery.Withdraw()
+  PP.State.SetOfferState(PP.STATE.CLOSED)
+  PP.Print("Your zone changed, so your summon offer was closed. Save and reopen it at the new location.")
 end
 
 -- Withdraw my offer from the network (best effort: one CLOSED advert).
@@ -213,7 +253,8 @@ end
 local function OnAdvert(fields, sender)
   local service, dest = fields[3], fields[4]
   local fare, state = tonumber(fields[5]), fields[6]
-  if not ValidService(service) or not PP.PlacesById[dest] or not ValidFare(fare) then
+  if not ValidService(service) or not PP.Places.IsValidDestination(service, dest)
+    or not ValidFare(fare) then
     return
   end
   if state ~= PP.STATE.OPEN and state ~= PP.STATE.BUSY and state ~= PP.STATE.CLOSED then
@@ -241,7 +282,8 @@ local function OnGossip(fields, sender)
   if provider == sender then
     return
   end
-  if not ValidService(service) or not PP.PlacesById[dest] or not ValidFare(fare) then
+  if not ValidService(service) or not PP.Places.IsValidDestination(service, dest)
+    or not ValidFare(fare) then
     return
   end
   if state ~= PP.STATE.OPEN and state ~= PP.STATE.BUSY and state ~= PP.STATE.CLOSED then

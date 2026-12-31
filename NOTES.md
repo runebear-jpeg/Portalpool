@@ -1,6 +1,6 @@
 # PortalPool — Build Notes
 
-Readings taken where SPEC v0.1 (draft) was silent, ambiguous, or in
+Readings taken where SPEC v0.2 (draft) was silent, ambiguous, or in
 tension with itself, plus implementation choices the spec left open.
 Rule followed throughout: the most literal reading wins; nothing here
 invents a rule. Each item is a candidate for a spec amendment.
@@ -23,12 +23,13 @@ invents a rule. Each item is a candidate for a spec amendment.
    it. (T4 is unaffected: nothing is filtered; the field simply does not
    exist yet.)
 
-4. **Places table contents (8.3).** The spec requires a static
-   destinations table but does not enumerate it. v0.1 ships 12 classic
-   cities and hubs with PortalPool-local ids. Forever's new zones were
-   left out because their exact in-game zone text is unverified from
-   here, and arrival detection (5.4) matches on zone text. Adding them
-   is a data amendment once verified in-game.
+4. **Service-specific destinations (4.2, 4.3, 5.1, 8.3).** Mage
+   portals use the six classic capital destinations supported by their
+   Portal spells. Warlock summons use the current game zone, encoded as
+   `zone:<GetRealZoneText()>`; this lets summon offers work outside the
+   portal list without inventing a bundled list of every zone. A zone
+   change withdraws and closes an active summon offer. The game-reported
+   zone text is carried as location data, not provider-authored text.
 
 5. **Discovery transport (Q2).** Took the draft default: whispers plus
    guild/group channels. No hidden custom channel in v0.1.

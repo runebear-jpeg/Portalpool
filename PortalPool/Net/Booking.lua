@@ -62,6 +62,10 @@ end
 -- Request a ride from an offer shown in my list (SPEC 5.2). The fare sent
 -- is the fare displayed, taken from the offer itself.
 function PP.Booking.Request(offer)
+  if not offer or offer.state ~= PP.STATE.OPEN then
+    PP.Print("only open offers can be requested.")
+    return false
+  end
   if PP.Booking.MyRide() then
     PP.Print("you already have a ride in progress; cancel it first.")
     return false
@@ -93,7 +97,7 @@ function PP.Booking.ConfirmArrival()
   if not ride or ride.phase ~= "ACTIVE" then
     return false
   end
-  local place = PP.PlacesById[ride.dest]
+  local place = PP.Places.Resolve(ride.service, ride.dest)
   if not PP.AtPlace(place) then
     PP.Print("confirm arrival only after reaching " .. (place and place.name or ride.dest) .. ".")
     return false
@@ -126,6 +130,12 @@ end
 function PP.Booking.Accept(rideId)
   local ride = PP.Booking.incoming[rideId]
   if not ride or ride.phase ~= "INBOUND" then
+    return
+  end
+  if ride.service == PP.SERVICE.SUMMON
+    and ride.dest ~= PP.Places.CurrentSummonDestination() then
+    PP.Print("your zone changed before this summon was accepted.")
+    PP.Booking.CancelIncoming(rideId, 3)
     return
   end
   ride.phase = "ACTIVE"
@@ -214,7 +224,16 @@ local function OnRequest(fields, sender)
   if service ~= PP.SERVICE.SUMMON and service ~= PP.SERVICE.PORTAL then
     return
   end
-  if not PP.PlacesById[dest] or not fare or fare < 0 or fare >= math.huge then
+  if not PP.Places.IsValidDestination(service, dest)
+    or not fare or fare < 0 or fare >= math.huge then
+    return
+  end
+  local mine = PP.DB.myOffer
+  if mine.service ~= service or mine.dest ~= dest or mine.state ~= PP.STATE.OPEN then
+    return
+  end
+  if service == PP.SERVICE.SUMMON
+    and dest ~= PP.Places.CurrentSummonDestination() then
     return
   end
   if fare ~= math.floor(fare) then
@@ -227,7 +246,7 @@ local function OnRequest(fields, sender)
     id = rideId, rider = sender, service = service, dest = dest,
     fare = fare, phase = "INBOUND", receivedAt = PP.Now(),
   }
-  local place = PP.PlacesById[dest]
+  local place = PP.Places.Resolve(service, dest)
   PP.Print(sender .. " requests a " .. string.lower(service) .. " to "
     .. (place and place.name or dest) .. " for " .. PP.FormatMoney(fare)
     .. ". See the Drive panel.")
@@ -302,6 +321,15 @@ PP.Transport.On("DEC", OnDecline)
 PP.Transport.On("STG", OnStage)
 PP.Transport.On("ARR", OnArrival)
 PP.Transport.On("CAN", OnCancel)
+
+function PP.Booking.OnZoneChanged()
+  local currentDest = PP.Places.CurrentSummonDestination()
+  for rideId, ride in pairs(PP.Booking.incoming) do
+    if ride.service == PP.SERVICE.SUMMON and ride.dest ~= currentDest then
+      PP.Booking.CancelIncoming(rideId, 3)
+    end
+  end
+end
 
 -- ---------------------------------------------------------------------------
 -- Timeouts and expiry, driven from Bootstrap
