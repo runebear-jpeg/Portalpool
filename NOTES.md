@@ -1,6 +1,6 @@
 # PortalPool — Build Notes
 
-Readings taken where SPEC v0.2 (draft) was silent, ambiguous, or in
+Readings taken where SPEC v0.3 (draft) was silent, ambiguous, or in
 tension with itself, plus implementation choices the spec left open.
 Rule followed throughout: the most literal reading wins; nothing here
 invents a rule. Each item is a candidate for a spec amendment.
@@ -25,11 +25,18 @@ invents a rule. Each item is a candidate for a spec amendment.
 
 4. **Service-specific destinations (4.2, 4.3, 5.1, 8.3).** Mage
    portals use the six classic capital destinations supported by their
-   Portal spells. Warlock summons use the current game zone, encoded as
-   `zone:<GetRealZoneText()>`; this lets summon offers work outside the
-   portal list without inventing a bundled list of every zone. A zone
-   change withdraws and closes an active summon offer. The game-reported
-   zone text is carried as location data, not provider-authored text.
+   Portal spells and are bound to the Mage's current zone. The wire
+   destination encodes both capital and source zone as
+   `portal:<capital-id>:<GetRealZoneText()>`; riders must be in that zone
+   to request the portal. Warlock summons use the current game zone,
+   encoded as `zone:<GetRealZoneText()>`; this lets summon offers work
+   outside the portal list without inventing a bundled list of every
+   zone. A zone change withdraws and closes either kind of active offer
+   and cancels bookings tied to the old location. The game-reported zone
+   text is carried as location data, not provider-authored text.
+   The route encoding is protocol v2; v1 Summon messages remain usable,
+   while v1 Portal offers are ignored because they cannot prove the Mage's
+   source zone.
 
 5. **Discovery transport (Q2).** Took the draft default: whispers plus
    guild/group channels. No hidden custom channel in v0.1.

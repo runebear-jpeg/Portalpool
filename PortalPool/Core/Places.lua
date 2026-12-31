@@ -71,6 +71,57 @@ function PP.Places.IsValidDestination(service, dest)
   return PP.Places.Resolve(service, dest) ~= nil
 end
 
+function PP.Places.EncodeDestination(service, origin, dest)
+  if not PP.Places.IsValidDestination(service, dest) then
+    return nil
+  end
+  if service == PP.SERVICE.SUMMON then
+    if origin == "" then
+      return dest
+    end
+    return nil
+  end
+  if service == PP.SERVICE.PORTAL and PP.Places.Resolve("SUMMON", origin) then
+    return "portal:" .. dest .. ":" .. string.sub(origin, 6)
+  end
+  return nil
+end
+
+function PP.Places.DecodeDestination(service, encoded, protocol)
+  if type(encoded) ~= "string" then
+    return nil
+  end
+  protocol = protocol or PP.PROTO
+  if protocol == PP.PROTO - 1 and service == PP.SERVICE.SUMMON then
+    if PP.Places.IsValidDestination(service, encoded) then
+      return "", encoded
+    end
+    return nil
+  end
+  if protocol ~= PP.PROTO then
+    return nil
+  end
+  if service == PP.SERVICE.SUMMON then
+    if PP.Places.IsValidDestination(service, encoded) then
+      return "", encoded
+    end
+    return nil
+  end
+  if service == PP.SERVICE.PORTAL then
+    local dest, zone = string.match(encoded or "", "^portal:([^:]+):(.+)$")
+    local origin = zone and ("zone:" .. zone) or nil
+    if PP.Places.IsValidDestination(service, dest)
+      and PP.Places.IsValidDestination("SUMMON", origin) then
+      return origin, dest
+    end
+  end
+  return nil
+end
+
+function PP.Places.IsValidRoute(service, origin, dest)
+  return PP.Places.EncodeDestination(service, origin, dest) ~= nil
+end
+
 -- True if the player is currently at the given static destination or
 -- advertised summon zone. Used only for arrival confirmation (SPEC 5.4).
 function PP.AtPlace(place)
