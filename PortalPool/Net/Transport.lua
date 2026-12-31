@@ -138,8 +138,8 @@ function PP.Transport.Receive(payload, channel, sender)
     PP.Transport.Diagnostics.malformed = PP.Transport.Diagnostics.malformed + 1
     return
   end
-  -- Protocol version: current and previous are honored (SPEC 12.4). Only
-  -- version 1 exists; anything else is ignored, never errored on.
+  -- Protocol version: current and previous are honored (SPEC 12.4).
+  -- Anything else is ignored, never errored on.
   if not IsUnsignedInteger(fields[1]) then
     PP.Transport.Diagnostics.malformed = PP.Transport.Diagnostics.malformed + 1
     return
