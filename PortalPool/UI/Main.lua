@@ -40,16 +40,16 @@ local sidebarRole, sidebarStatus
 local currentSummonBtn
 
 local COLORS = {
-  bg = { 0.055, 0.065, 0.075, 0.98 },
-  sidebar = { 0.045, 0.052, 0.062, 1 },
-  panel = { 0.075, 0.088, 0.102, 1 },
-  panel2 = { 0.095, 0.112, 0.128, 1 },
-  line = { 0.16, 0.19, 0.22, 1 },
-  accent = { 0.36, 0.78, 0.92, 1 },
-  accentDark = { 0.16, 0.50, 0.64, 1 },
-  text = { 0.94, 0.96, 0.98, 1 },
-  muted = { 0.60, 0.64, 0.68, 1 },
-  faint = { 0.38, 0.42, 0.46, 1 },
+  bg = { 0.035, 0.040, 0.046, 1 },
+  sidebar = { 0.025, 0.029, 0.034, 1 },
+  panel = { 0.075, 0.082, 0.091, 1 },
+  panel2 = { 0.105, 0.114, 0.125, 1 },
+  line = { 0.18, 0.21, 0.24, 1 },
+  accent = { 0.15, 0.82, 0.68, 1 },
+  accentDark = { 0.08, 0.46, 0.39, 1 },
+  text = { 0.98, 0.99, 1.00, 1 },
+  muted = { 0.68, 0.72, 0.76, 1 },
+  faint = { 0.42, 0.46, 0.50, 1 },
 }
 
 local function OfferKey(offer)
@@ -289,10 +289,10 @@ local function BuildRidePanel()
   ridePanel = CreateFrame("Frame", nil, frame)
   ridePanel:SetAllPoints(frame)
 
-  MakeText(ridePanel, "SEARCH ZONES, CAPITALS OR MAGE LOCATION", "small", 190, -72, 350)
+  MakeText(ridePanel, "WHERE ARE YOU GOING?", "small", 190, -72, 350)
   rideSearchBox = CreateFrame("EditBox", nil, ridePanel, "BackdropTemplate")
-  rideSearchBox:SetSize(350, 30)
-  rideSearchBox:SetPoint("TOPLEFT", ridePanel, "TOPLEFT", 180, -91)
+  rideSearchBox:SetSize(350, 38)
+  rideSearchBox:SetPoint("TOPLEFT", ridePanel, "TOPLEFT", 190, -91)
   MakeBackdrop(rideSearchBox, 8, COLORS.panel)
   rideSearchBox:SetFontObject("GameFontNormal")
   rideSearchBox:SetTextInsets(8, 8, 0, 0)
@@ -305,7 +305,7 @@ local function BuildRidePanel()
   end)
   rideDestinationScroll = CreateFrame("ScrollFrame", nil, ridePanel, "UIPanelScrollFrameTemplate")
   rideDestinationScroll:SetSize(350, 260)
-  rideDestinationScroll:SetPoint("TOPLEFT", ridePanel, "TOPLEFT", 180, -130)
+  rideDestinationScroll:SetPoint("TOPLEFT", ridePanel, "TOPLEFT", 190, -138)
   rideDestinationContent = CreateFrame("Frame", nil, rideDestinationScroll)
   rideDestinationContent:SetSize(330, 300)
   rideDestinationScroll:SetScrollChild(rideDestinationContent)
@@ -316,12 +316,12 @@ local function BuildRidePanel()
     UI.Refresh()
   end)
 
-  MakeText(ridePanel, "SERVICE", "small", 536, -72, 130)
+  MakeText(ridePanel, "RIDE TYPE", "small", 656, -72, 130)
   local rideServices = {
     { id = "SUMMON", label = "Summon" },
     { id = "PORTAL", label = "Portal" },
   }
-  local rideServiceButtons = MakeSegment(ridePanel, rideServices, 536, -96, 156, 38, function(id)
+  local rideServiceButtons = MakeSegment(ridePanel, rideServices, 656, -96, 156, 38, function(id)
     UI.state.rideService = id
     if id == "PORTAL" and not PP.Places.IsValidDestination("PORTAL", UI.state.rideDest) then
       UI.state.rideDest = PP.PortalPlaces[1].id
@@ -334,10 +334,10 @@ local function BuildRidePanel()
   end)
   ridePanel.rideServiceButtons = rideServiceButtons
 
-  MakeText(ridePanel, "AVAILABLE PROVIDERS", "small", 536, -154, 156)
+  MakeText(ridePanel, "AVAILABLE PROVIDERS", "small", 656, -154, 156)
   local offerHead = CreateFrame("Frame", nil, ridePanel, "BackdropTemplate")
   offerHead:SetSize(156, 22)
-  offerHead:SetPoint("TOPLEFT", ridePanel, "TOPLEFT", 536, -176)
+  offerHead:SetPoint("TOPLEFT", ridePanel, "TOPLEFT", 656, -176)
   MakeBackdrop(offerHead, 0, COLORS.panel)
   offerHead.count = MakeText(offerHead, "0 offers", "small", 8, -5, 96)
   offerHead.count:SetTextColor(unpack(COLORS.muted))
@@ -355,7 +355,7 @@ local function BuildRidePanel()
   for i = 1, 4 do
     local row = CreateFrame("Button", nil, ridePanel, "BackdropTemplate")
     row:SetSize(156, 46)
-    row:SetPoint("TOPLEFT", ridePanel, "TOPLEFT", 536, -202 - (i - 1) * 52)
+    row:SetPoint("TOPLEFT", ridePanel, "TOPLEFT", 656, -202 - (i - 1) * 52)
     MakeBackdrop(row, 0, COLORS.panel2)
     row.provider = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     row.provider:SetPoint("TOPLEFT", row, "TOPLEFT", 8, -7)
@@ -379,13 +379,13 @@ local function BuildRidePanel()
   ridePanel.offerHead = offerHead
 
   local bottom = CreateFrame("Frame", nil, ridePanel, "BackdropTemplate")
-  bottom:SetSize(502, 108)
+  bottom:SetSize(622, 108)
   bottom:SetPoint("BOTTOMLEFT", ridePanel, "BOTTOMLEFT", 190, 18)
   MakeBackdrop(bottom, 0, COLORS.panel)
 
-  rideStatus = MakeText(bottom, "", "small", 14, -12, 474)
+  rideStatus = MakeText(bottom, "", "small", 14, -12, 594)
   rideStatus:SetTextColor(unpack(COLORS.text))
-  rideActionStatus = MakeText(bottom, "", "small", 14, -32, 474)
+  rideActionStatus = MakeText(bottom, "", "small", 14, -32, 594)
   rideActionStatus:SetTextColor(unpack(COLORS.muted))
 
   requestBtn = MakeButton(bottom, "Request ride", 118, 32, 14, 62, function()
@@ -415,7 +415,7 @@ local function BuildRidePanel()
   end)
 
   ratingRow = CreateFrame("Frame", nil, bottom)
-  ratingRow:SetSize(474, 28)
+  ratingRow:SetSize(594, 28)
   ratingRow:SetPoint("BOTTOMLEFT", bottom, "BOTTOMLEFT", 14, 1)
   local ratingLabel = MakeText(ratingRow, "Rate ride", "small", 0, -8, 80)
   ratingLabel:SetTextColor(unpack(COLORS.muted))
@@ -481,7 +481,7 @@ local function BuildDrivePanel()
 
   local right = CreateFrame("Frame", nil, drivePanel, "BackdropTemplate")
   right:SetSize(168, 332)
-  right:SetPoint("TOPLEFT", drivePanel, "TOPLEFT", 536, -72)
+  right:SetPoint("TOPLEFT", drivePanel, "TOPLEFT", 652, -72)
   MakeBackdrop(right, 0, COLORS.panel)
 
   MakeText(right, "OFFER", "small", 14, -12, 140)
@@ -510,7 +510,7 @@ local function BuildDrivePanel()
   driveStatus:SetTextColor(unpack(COLORS.muted))
 
   local incoming = CreateFrame("Frame", nil, drivePanel, "BackdropTemplate")
-  incoming:SetSize(502, 108)
+  incoming:SetSize(622, 108)
   incoming:SetPoint("BOTTOMLEFT", drivePanel, "BOTTOMLEFT", 190, 18)
   MakeBackdrop(incoming, 0, COLORS.panel)
   MakeText(incoming, "REQUEST QUEUE", "small", 14, -10, 180)
@@ -530,7 +530,7 @@ local function BuildDrivePanel()
 
   for i = 1, 2 do
     local row = CreateFrame("Frame", nil, incoming, "BackdropTemplate")
-    row:SetSize(474, 37)
+    row:SetSize(594, 37)
     row:SetPoint("TOPLEFT", incoming, "TOPLEFT", 14, -30 - (i - 1) * 39)
     MakeBackdrop(row, 0, COLORS.panel2)
 
@@ -557,7 +557,7 @@ function UI.Create()
   if frame then return end
 
   frame = CreateFrame("Frame", "PortalPoolFrame", UIParent, "BackdropTemplate")
-  frame:SetSize(720, 530)
+  frame:SetSize(820, 600)
   frame:SetPoint("CENTER")
   frame:SetMovable(true)
   frame:EnableMouse(true)
@@ -577,7 +577,7 @@ function UI.Create()
   end
 
   local accent = frame:CreateTexture(nil, "ARTWORK")
-  accent:SetSize(720, 3)
+  accent:SetSize(820, 3)
   accent:SetPoint("TOP", frame, "TOP", 0, 0)
   accent:SetColorTexture(unpack(COLORS.accent))
 
@@ -586,11 +586,16 @@ function UI.Create()
   title:SetText("PORTALPOOL")
   title:SetTextColor(unpack(COLORS.text))
 
+  local subtitle = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  subtitle:SetPoint("TOPLEFT", frame, "TOPLEFT", 176, -20)
+  subtitle:SetText("TRAVEL NETWORK")
+  subtitle:SetTextColor(unpack(COLORS.muted))
+
   local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
   close:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -2, -2)
 
   local sidebar = CreateFrame("Frame", nil, frame, "BackdropTemplate")
-  sidebar:SetSize(154, 474)
+  sidebar:SetSize(154, 544)
   sidebar:SetPoint("TOPLEFT", frame, "TOPLEFT", 18, -38)
   MakeBackdrop(sidebar, 0, COLORS.sidebar)
 
