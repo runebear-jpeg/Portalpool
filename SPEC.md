@@ -1,7 +1,7 @@
 # PortalPool — Specification
 
 **Version:** 0.2 (DRAFT — for review; nothing in this document is final until v1.0 is approved)
-**Date:** 2026-12-31
+**Date:** 2027-01-01
 **Status:** Draft spec. This document is the binding contract for any PortalPool build. Changes require a version bump of this spec and a changelog entry in §14. No rule changes mid-release.
 **License of the future code:** GNU GPL-3.0 (see §11).
 **Companion document:** `AUDIT.md` (the Wuber 4.2.0 audit this spec is written against).
@@ -51,9 +51,9 @@ These rules override any other section. A build that violates one is not PortalP
 
 4.1 **Rider.** Any character with PortalPool installed. Needs no class requirement.
 
-4.2 **Summoner.** A Warlock who knows Ritual of Summoning. Registers an offer for the zone where the Warlock is currently standing (§5.1). A summon requires two nearby clickers at cast time; PortalPool coordinates asking, it does not conjure clickers.
+4.2 **Summoner.** A Warlock who knows Ritual of Summoning. Registers offers per destination (§5.1). A summon requires two clickers at cast time; PortalPool coordinates asking, it does not conjure clickers.
 
-4.3 **Portal Mage.** A Mage who knows the relevant Portal spell. Registers offers only for destinations supported by the Mage's learned Portal spells (§5.1); the offer is also bound to the zone where the Mage is standing.
+4.3 **Portal Mage.** A Mage who knows the relevant Portal spell. Registers offers per destination (§5.1).
 
 4.4 One character may hold both provider roles only if it has both classes' spells (in practice: one role per character). A player may ride and provide on different characters; roles are per-character state.
 
@@ -63,19 +63,19 @@ These rules override any other section. A build that violates one is not PortalP
 
 ### 5.1 Offer a ride (provider)
 
-1. Provider opens the Drive panel and selects service type (Summon or Portal), destination, and fare in copper (0 allowed; see T3). A Summon offer is automatically for the zone where the Warlock is standing. A Portal offer must use one of the static destinations the Mage's Portal spells support (§8.3) and is bound to the Mage's current zone.
+1. Provider opens the Drive panel and selects service type (Summon or Portal), destination (from the places table, §8.3), and fare in copper (0 allowed; see T3).
 2. Provider sets availability: **Open** (accepting bookings now), **Busy** (in service; visible, not bookable), or **Closed** (not advertised).
 3. While Open or Busy, the client advertises per §7.3–7.4. Closing, logging out, or the offer expiring (30 minutes without refresh) ends the advertisement.
 
 ### 5.2 Request a ride (rider)
 
-1. Rider opens the Ride panel, chooses Summon or Portal, and may filter destinations by typing a zone or capital name. For portals, the rider selects a supported portal destination and a Mage offer advertising that destination and source zone; the rider must be in that source zone to request it. For summons, the rider selects among zones with currently known summon offers.
+1. Rider opens the Ride panel, selects a destination and service type.
 2. The client lists matching offers ranked by §6, showing for each: provider name, fare (exact, as set — the compared fare *is* the shown fare), availability state, and first-hand/second-hand confidence (§6.2, input R2).
 3. Rider selects one offer and confirms the fare shown. **The fare confirmed is the fare owed**; the booking message (§7.6) carries it, and neither side's client may present a different number later.
 
 ### 5.3 Accept / decline (provider)
 
-1. The provider's client presents the booking (rider name, route, fare). For a portal, both Mage and rider must be in the advertised source zone to request and accept the booking. Provider accepts or declines; no auto-accept in v1.0.
+1. The provider's client presents the booking (rider name, destination, fare). Provider accepts or declines; no auto-accept in v1.0.
 2. On accept: the provider invites the rider to a group (the provider's click; the addon prepares, the player sends). For summons, the provider gathers two clickers by ordinary means; PortalPool shows a clicker checklist only.
 3. Declines and timeouts (60 seconds unanswered) return the rider to the list with the offer marked as let-down *for that rider only* (§6.2, input R5).
 
@@ -122,21 +122,37 @@ After a confirmed arrival, the rider may rate the provider 1–5. Ratings are st
 
 ## 7. Protocol design
 
-7.1 PortalPool speaks its own protocol. It does not speak Wuber's (see §9 and Q1).
+7.1 PortalPool speaks its own protocol as its primary and home protocol. Since spec v0.2 it also speaks the Wuber network's protocol through one bridge module, for the summon service only, under §7.9–§7.15 (Q1, decided 2027-01-01). The native protocol is the product; the bridge is an adapter to someone else's network and is designed to be removable without touching it.
 
 7.2 **Prefix and channels.** Addon-message prefix: `PORTALPOOL` (registered via `C_ChatInfo.RegisterAddonMessagePrefix`). Discovery transport: whispers and guild/group channels in v1.0. Whether to also run a hidden custom chat channel (Wuber's `WuberNet` model) is Open Question Q2 — the channel model is what made Wuber's discovery robust and is also its largest patch-risk surface (AUDIT §3.9).
 
 7.3 **Discovery without names.** A client learns providers from: (a) advertisements overheard on the discovery transport; (b) gossip: clients exchange compact provider tables with peers they are grouped/guilded with or who answer a discovery hello sent to *players the client has actually encountered* (group members, guild roster, recent booking counterparties). No client ships with, or is ever given, a list of strangers to contact. A brand-new install on an empty network sees an empty list until it encounters peers — this cold-start cost is accepted as the price of T2 (see Q5).
 
-7.4 **Advertisement message** (provider → network): protocol version, service type, destination, fare (copper), state, timestamp. No other fields. Protocol v2 Portal destinations are `portal:<capital-id>:<origin-zone-text>`, binding a supported capital to the Mage's current zone; a Summon destination is `zone:` followed by the current zone text reported by the game (at most 80 bytes, with no semicolon, pipe, or control characters). Protocol v1 remains accepted for Summons; its Portal offers are ignored because they do not carry a source zone. Zone text is game-provided location data, not a provider-entered name. In particular: no lifetime counts, no titles, no marks of any kind.
+7.4 **Advertisement message** (provider → network): protocol version, service type, destination id, fare (copper), state, timestamp. No other fields. In particular: no lifetime counts, no titles, no marks of any kind.
 
-7.5 **Message discipline.** All outbound traffic passes through one rate-limited queue (token bucket; parameters fixed in code and listed in an appendix at v1.0). Maximum message length and field encodings are fixed by the protocol appendix. User-entered free text is not carried by the protocol in v1.0 except a provider's service name, which is length-capped (24 characters) and subject to no content rules (T4). The bounded Summon zone text in §7.4 is read from the game API and is not user-entered.
+7.5 **Message discipline.** All outbound traffic passes through one rate-limited queue (token bucket; parameters fixed in code and listed in an appendix at v1.0). Maximum message length and field encodings are fixed by the protocol appendix. Free-text fields are not carried by the protocol in v1.0 except a provider's service name, which is length-capped (24 characters) and subject to no content rules (T4).
 
-7.6 **Booking messages:** request (rider → provider: ride id, route destination as advertised, fare as seen), accept, decline, stage (invited / casting / ready), cancel (either direction), arrival (rider → provider). Protocol v2 Portal requests carry the encoded source zone and capital and are accepted only while both parties remain in that source zone. Ride ids are random per booking; messages about a ride are honored only from that ride's counterparty.
+7.6 **Booking messages:** request (rider → provider: ride id, destination, fare as seen), accept, decline, stage (invited / casting / ready), cancel (either direction), arrival (rider → provider). Ride ids are random per booking; messages about a ride are honored only from that ride's counterparty.
 
 7.7 **Version news.** A client may note "a newer PortalPool exists" only when the same newer version has been reported by **three or more distinct players** in 24 hours, or when the user checks the distribution page. No single report — from anyone — is believed. Update notices are one dismissible line, at most once per day.
 
 7.8 **Impersonation hygiene.** Advertisements are believed only as far as their transport allows (a whisper's sender is game-verified; channel messages carry the game's sender field). PortalPool displays the name the *game* reports, and never honors identity claims inside message payloads.
+
+### The Bridge (Wuber-network interop)
+
+7.9 **Scope: summons only.** The bridge connects PortalPool to the still-running Wuber network (the wire spoken by Wuber 4.2.0 and its continuations, including Wyft) for the SUMMON service only. That network has no portal-booking semantics to bridge to; PortalPool's portal marketplace is native-only by design. Portal bookings never traverse the bridge, in either direction.
+
+7.10 **One module, cuttable.** All bridge behavior lives in a single module (`Net/Bridge.lua` in the reference layout, §9) and counts toward the §9.4 size budget. Deleting the module and its one settings toggle (§7.15) leaves the native protocol, ranking, and UI fully functional. No native code path may depend on the bridge; the dependency runs Bridge → Net → Core, never the reverse.
+
+7.11 **Inbound translation; one ranking.** Bridge-heard summon advertisements are translated into ordinary PortalPool offers and ranked by §6 exactly as native offers are. The ranking function (§6.1) neither knows nor records which transport an offer arrived on, and no origin term may be added to §6.2 on the bridge's behalf — giving native or bridge offers an ordering boost would be a §6 amendment, not a bridge feature. Confidence (R2) is computed from how the offer was learned (first-hand vs. gossip) on whichever network carried it, by the same rule.
+
+7.12 **Fares cross as advertised.** A bridge offer's fare is the fare its provider advertised on their network, displayed and compared exactly (R3). That ecosystem's prices may already carry its own conventions (including its historical floor) before PortalPool ever hears them; PortalPool does not adjust, annotate, or apologize for them. The no-floor rule (T3) governs PortalPool's own offers and saved fares, which the software never adjusts. Outbound, a PortalPool summon offer is advertised onto the bridge network exactly as saved — including a 0-copper fare. If foreign clients clamp, reprice, or ignore an offer, that is their behavior on their client; PortalPool never changes its own saved fare to accommodate it.
+
+7.13 **Bookings across the bridge.** A booking with a bridge provider follows that network's booking flow as observed on the wire. PortalPool's player-protection invariants hold on our side regardless: no auto-accept, no auto-invite, no auto-trade (§5.3.1, §5.6.2, §8.4) — the bridge prepares, the player clicks. Locally, the trip is recorded in PortalPoolDB (§8.1) like any other, and the rider's own rating and let-down marks (§6.2 R4/R5) apply to bridge providers exactly as to native ones.
+
+7.14 **The wire is untrusted.** Everything arriving on the bridge network is hostile-until-parsed: strict field validation of every message, malformed messages dropped and counted (never acted on, never errored on — §12.4's posture, applied to a foreign protocol). Specifically ignored by design, with no code path that can honor them: VIG proofs and proof queries; founder/creator/version-authority claims; seed or directory whispers; update and version announcements (§7.7's corroboration rule applies to PortalPool-native reporters only — nothing heard on the bridge wire can contribute to a version notice). Identity comes from the transport (§7.8), never from payloads. The bridge ships with no list of names to contact (§7.3's rule is unchanged); it listens and speaks only within encounters the native discovery rules already permit.
+
+7.15 **Pinning, degradation, and the switch.** The bridge targets the Wuber-network wire format as observed at Wuber 4.2.0 / Wyft 1.0.x (January 2027). That protocol is a moving target owned by other projects; if it changes incompatibly, the bridge degrades to silent — it stops translating, logs nothing at the player, and the native network is unaffected — until a PortalPool update re-pins it. Bridge failure must never error, delay, or degrade the native path. The bridge is **on by default** and can be turned off in settings (a boolean in PortalPoolDB, §8.1); turning it off stops all bridge traffic immediately. Implementation is fresh, from the protocol as documented in `AUDIT.md` and observed wire behavior — no Wuber or Wyft code is copied (the build-fresh verdict of AUDIT §4 stands; GPL-3.0 on both sides makes interop lawful, originality keeps it ours).
 
 ## 8. Data and privacy
 
@@ -144,13 +160,13 @@ After a confirmed arrival, the rider may rate the provider 1–5. Ratings are st
 
 8.2 Nothing in §8.1 leaves the client except as the protocol requires during a booking with that counterparty.
 
-8.3 Portal destinations are a static table shipped in the source: only the classic city destinations supported by Mage Portal spells are marked as portal destinations. A portal offer is additionally bound to the Mage's current zone, and the rider must meet the Mage there. Summon destinations are not restricted to the portal list; they use the Warlock's current zone text from the game API, encoded as specified in §7.4. No player data is used.
+8.3 The places table (destinations) is static data shipped in the source: zone/city names and ids only — game data, no player data.
 
 8.4 Protected actions: PortalPool never calls a protected function in a way that acts for the player. Group invites, spell casts, trade confirmations, and summon acceptance are the player's own clicks; the addon may prepare UI affordances only where the API allows insecure preparation.
 
 ## 9. Technical architecture
 
-9.1 Single addon, one `.toc`, Interface version tracked to the current Forever client (16001 at spec time). Modules: `Core` (constants, places, guards), `Net` (transport, discovery, booking, rank), `UI` (ride panel, drive panel, settings), in that dependency direction only (UI → Net → Core).
+9.1 Single addon, one `.toc`, Interface version tracked to the current Forever client (16001 at spec time). Modules: `Core` (constants, places, guards), `Net` (transport, discovery, booking, rank, and — since v0.2 — `Bridge`, the Wuber-network adapter of §7.9–§7.15), `UI` (ride panel, drive panel, settings), in that dependency direction only (UI → Net → Core). The Bridge sits inside `Net`, depends on Net and Core like its siblings, and nothing in the native modules may depend on it (§7.10).
 
 9.2 **Load order needs no tool and none is part of the product:** the client loads addons alphabetically subject to `.toc` `Dependencies`, and files within the addon in `.toc` order; PortalPool declares any real dependency in its `.toc`, keeps its file list in explicit dependency order, and bundles libraries only as properly declared embedded libraries (own `.toc`/XML include), never as a separate load-order utility.
 
@@ -193,7 +209,7 @@ Per Blizzard's UI Add-On Development Policy (the rules that govern Forever):
 
 ## 13. Open questions (decisions reserved)
 
-- **Q1 — Wuber/Wyft interop.** Should PortalPool speak Wuber's protocol (prefix `WUBER`, channel `WuberNet`, PROTO 1) as a secondary transport to inherit its still-running network — accepting that founder-version messages, seed whispers, and VIG proof queries arrive on that wire and must be filtered — or stay clean on its own protocol (§7.1) and grow its own network? *This draft assumes clean; interop is the single largest scope decision in the project.*
+- **Q1 — Wuber/Wyft interop. DECIDED 2027-01-01 (spec v0.2): bridge, not merger.** PortalPool keeps its own protocol as primary and adds one removable bridge module speaking the Wuber network's protocol for summons only, under §7.9–§7.15: bridge offers are translated in and ranked by §6 unchanged, fares cross exactly as advertised in both directions, everything on that wire is untrusted and its privilege machinery (VIG, founder authority, seeds, update claims) is ignored by construction, and portal booking stays native-only. Rationale, in the decider's terms: a booking addon is a network, and an empty list loses to a populated one — but the bridge is an adapter, not an identity: if that network dies or turns dirty again, the module is deleted and PortalPool stands alone. The pre-decision framing is preserved in the v0.1 changelog entry.
 - **Q2 — Discovery transport.** Hidden custom chat channel (robust, Wuber-proven, largest patch-risk) vs. whisper/guild/group-only discovery (smaller surface, weaker cold network)?
 - **Q3 — Fare floor.** None (this draft, T3), or a published minimum (e.g. 1 copper = effectively none, or a real floor like Wuber's 1g) — and if a floor, may a saved fare ever be adjusted by the software? (This draft: never.)
 - **Q4 — Ranking order of fare vs. own rating** (§6.3): fare-then-rating (draft) or rating-then-fare?
@@ -206,6 +222,5 @@ Per Blizzard's UI Add-On Development Policy (the rules that govern Forever):
 
 ## 14. Spec changelog
 
+- **v0.2 (2027-01-01):** Q1 decided: Wuber-network bridge (§7.9–§7.15, new). §7.1 amended (own protocol primary; bridge as secondary, summons only). §9.1 module list gains `Net/Bridge.lua`. No change to §6 (ranking inputs unchanged — the bridge may not add an origin term), §3, §5, or §8. All other open questions remain as listed in §13.
 - **v0.1 (2026-12-31):** Initial draft, written against `AUDIT.md` (Wuber 4.2.0). All sections provisional pending review; §13 lists the decisions that must be settled before v1.0.
-- **v0.2 (2026-12-31):** Clarified destination rules: Mage portals use supported capital-city destinations; Warlock summons use the Warlock's current zone. Ranking inputs changed: none.
-- **v0.3 (2026-12-31):** Bound portal offers to the Mage's current zone, required rider/provider co-location, added destination filtering in the Ride panel, and advanced the wire protocol to v2 while retaining v1 Summon compatibility.

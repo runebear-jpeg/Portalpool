@@ -158,3 +158,18 @@ invents a rule. Each item is a candidate for a spec amendment.
     normalization is needed. Frame position is deliberately NOT
     persisted: SPEC 8.1 fixes the PortalPoolDB shape, so remembering
     the window position is a spec change, not a UI fix.
+
+26. **Q1 decided: the Bridge (SPEC v0.2, 2027-01-01).** Decided by
+    the project owner: PortalPool keeps its own protocol as
+    primary and gains one removable module, Net/Bridge.lua, speaking
+    the Wuber network's protocol for summons only (SPEC 7.9-7.15).
+    Bridge offers are translated in and ranked by section 6 unchanged
+    (no origin term, ever); fares cross exactly as advertised both
+    ways; the foreign wire is untrusted and its privilege machinery
+    (VIG, founder authority, seeds, update claims) is ignored by
+    construction; portals stay native-only. Landscape note behind the
+    timing: the Wuber network survived Wuber — Wyft (tidewarden, a
+    2.9.31 fork, NOT Uncle Bone; Uncle Bone continues Wuber itself)
+    is live on that wire at 1.0.12, one of seven addons named Wyft.
+    No bridge code is written yet; this entry records the spec
+    amendment only.
