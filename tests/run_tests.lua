@@ -594,6 +594,7 @@ check(PP.DB.trips[#PP.DB.trips].result == "UNCOMPLETED",
 
 PP.State.SetOffer("SUMMON", "zone:Stormwind City", 0)
 PP.State.SetOfferState("OPEN")
+Flush() -- drain any queued messages into the old OUTBOX before resetting it
 OUTBOX = {}
 PP.Discovery.Advertise()
 Flush()

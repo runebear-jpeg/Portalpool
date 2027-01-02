@@ -171,3 +171,19 @@ invents a rule. Each item is a candidate for a spec amendment.
     16px inset, so the third column overflowed the panel border by
     ~14px. UpdateDestinationGrid gained a compact mode (98 wide, 104
     pitch) used by both Drive call paths.
+
+28. **Green suite; three cleanups (Jan 2, 2027).** The one red check
+    ("fares: a 0-copper offer advertises as 0") was a test-harness
+    artifact, not a product bug: the check reset OUTBOX while older
+    messages still sat in Transport's token-bucket queue, and the
+    following Flush() drained a stale 2500-copper PORTAL advert into
+    the fresh OUTBOX ahead of the new 0-copper one, so FindSent("ADV")
+    matched the stale advert. Test-side fix only: Flush() before the
+    OUTBOX reset, the drain pattern the harness already uses
+    elsewhere. Suite now runs 93 pass / 0 fail. Cleanups, all
+    behavior-identical: OnHello no longer redeclares
+    recipientProtocol (the second local held the identical value);
+    the myOffer.dest comment in State.lua now says what dest actually
+    is (portal: places table id; summon: zone-encoded id); NameKey's
+    dead `or ""` is gone (PlainString with a "" fallback can never
+    return nil).

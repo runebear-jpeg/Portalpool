@@ -133,5 +133,5 @@ end
 -- A name as a stable table key. Names are used verbatim, as reported by the
 -- game (SPEC 7.8); no case folding, no realm rewriting (see NOTES.md).
 function PP.NameKey(name)
-  return PP.PlainString(name, "") or ""
+  return PP.PlainString(name, "")
 end

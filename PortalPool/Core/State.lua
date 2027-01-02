@@ -25,7 +25,7 @@ local function FreshDB()
     myOffer = {
       service = nil,       -- "SUMMON" or "PORTAL"
       origin = "",          -- current zone for portals; empty for summons
-      dest = nil,          -- places table id
+      dest = nil,          -- portal: places table id; summon: zone-encoded id ("zone:<name>")
       fare = 0,            -- copper; 0 is a legal fare (T3)
       state = "CLOSED",    -- OPEN / BUSY / CLOSED
     },

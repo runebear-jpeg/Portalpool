@@ -297,7 +297,6 @@ local function OnHello(fields, sender)
     return (a.lastSeen or 0) > (b.lastSeen or 0)
   end)
   local sent = 0
-  local recipientProtocol = tonumber(fields[1])
   local gossipProtocol = recipientProtocol == PP.PROTO - 1
     and PP.PROTO - 1 or PP.PROTO
   for _, offer in ipairs(known) do
