@@ -187,3 +187,56 @@ invents a rule. Each item is a candidate for a spec amendment.
     is (portal: places table id; summon: zone-encoded id); NameKey's
     dead `or ""` is gone (PlainString with a "" fallback can never
     return nil).
+
+29. **The Bridge: Wuber-network interop (Jan 2, 2027).** Net/Bridge.lua
+    implements SPEC 7.9-7.15 fresh from BRIDGE.md (no foreign code read
+    or copied): prefix WUBER, proto 1, summons only. Inbound D adverts
+    on the channel walk (or whispered by the driver itself) are
+    strictly validated and translated into ordinary Discovery offers --
+    same store, same ranking, no origin term -- with fares exact as
+    advertised, including 0; the foreign receiver-side fare floor is
+    not applied to intake. Place names map through a table built from
+    PortalPool's own destination data (capitals from PP.Places, towns
+    to their zones); an unmapped name is dropped and counted, never
+    guessed. Order numbers (field 26) are generated at transmit time,
+    persisted per character, and honoured on receive. Outbound traffic
+    uses the bridge's own outbox (Transport cannot express channel
+    sends or this budget): burst 4 then 1/s, booking whispers first,
+    adverts coalescing, at most 6 channel messages per rolling minute
+    with the sign-off exempt. Bookings run both directions on the
+    documented whisper flow (R resend 8 s, timeout 40 s, queue silence
+    150 s); the invariants hold -- no auto-accept (a request waits for
+    the player's Accept), no auto-invite, no auto-trade. The one
+    automatic answer is the wire's own courtesy: an unanswered request
+    is declined N busy at 30 s, as foreign drivers do. VG proofs,
+    founder/seed/directory shapes, and version fields are dropped or
+    never read by construction; counters live in Bridge.Diagnostics.
+    The module is cuttable by construction: it owns its event frame,
+    its PortalPoolDB sub-table, and its slash command (/ppbridge), and
+    no native file references PP.Bridge -- deleting the file and its
+    two .toc lines leaves the suite at 93/93 (verified). Suite now
+    runs 144 checks, all passing.
+
+    Toggle mechanics: the boolean is PortalPoolDB.bridge.enabled
+    (default on), created and owned by Bridge.lua itself rather than
+    State.lua, so the native DB shape carries no bridge knowledge.
+    /ppbridge on|off flips it; off stops all bridge traffic
+    immediately (queue emptied, walk channels left, intake ignored).
+    The same command carries the bridge's player verbs (ride, accept,
+    decline, arrive, rate, cancel) because Bootstrap's slash handler
+    may not reference the module; there is no UI wiring in v1, for the
+    same reason.
+
+    Postures taken where BRIDGE.md section 10 is open: the community
+    (club) route is not implemented at all (flagged unproven on
+    Forever by the source itself); kind G is parse-and-ignore and is
+    never sent, so foreign riders of a Bridge driver see S stages but
+    no ritual ticks; the opaque ruleset codes (fields 29/32) are never
+    read and never sent; the plain-chat fallback (4.7) is not parsed,
+    so a chat-only request from a trial account does not reach a
+    Bridge driver in v1. Two gaps the spec leaves open, decided here:
+    a bridge request is single-target (no 3-driver cascade -- the
+    rider picks one offer from the ranked list, SPEC 5.2), and an
+    incoming R whose fare differs from my advert is stored as asked,
+    with my Accept agreeing at the asked fare, exactly as native
+    Booking treats the fare in a REQ.

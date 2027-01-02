@@ -125,7 +125,7 @@ local PP = {}
 local FILES = {
   "Core/Core.lua", "Core/Places.lua", "Core/State.lua",
   "Net/Transport.lua", "Net/Rank.lua", "Net/Discovery.lua",
-  "Net/Booking.lua", "Net/Version.lua",
+  "Net/Booking.lua", "Net/Version.lua", "Net/Bridge.lua",
   "UI/Main.lua", "Bootstrap.lua",
 }
 for _, file in ipairs(FILES) do
@@ -713,6 +713,410 @@ for _, line in ipairs(LOG) do
   end
 end
 check(noticeSeen, "version: the notice is a single dismissible chat line")
+
+-- ---------------------------------------------------------------------------
+-- Bridge (SPEC 7.9-7.15): the Wuber-network adapter. This whole section is
+-- guarded so that deleting Net/Bridge.lua (and its FILES line above)
+-- leaves the suite above untouched and green -- the module is cuttable
+-- by construction and nothing else in the addon references it.
+-- ---------------------------------------------------------------------------
+
+if PP.Bridge then
+  -- Channel and faction stubs for the walk (BRIDGE.md 1.2).
+  local JOINED_CHANS = {}
+  UnitFactionGroup = function()
+    return "Horde"
+  end
+  GetRealmName = function()
+    return "Test Realm"
+  end
+  JoinChannelByName = function(name)
+    JOINED_CHANS[name] = true
+  end
+  LeaveChannelByName = function(name)
+    JOINED_CHANS[name] = nil
+  end
+  GetChannelName = function(name)
+    if JOINED_CHANS[name] then
+      return 7, name
+    end
+    return 0
+  end
+
+  local function BReceive(payload, chatType, sender)
+    PP.Bridge.Receive(payload, chatType, sender)
+  end
+  local function BFlush(n)
+    for _ = 1, (n or 12) do
+      PP.Bridge.Tick(1)
+    end
+  end
+  local function BFind(kind, target)
+    for _, msg in ipairs(OUTBOX) do
+      if msg.prefix == "WUBER" then
+        local parts = PP.Split(msg.payload, "~")
+        if parts[1] == kind and (target == nil or msg.target == target) then
+          return parts, msg
+        end
+      end
+    end
+    return nil
+  end
+  local function BCount(kind)
+    local n = 0
+    for _, msg in ipairs(OUTBOX) do
+      if msg.prefix == "WUBER" and PP.Split(msg.payload, "~")[1] == kind then
+        n = n + 1
+      end
+    end
+    return n
+  end
+  local function BBarrensOffer(provider)
+    for _, offer in ipairs(PP.Discovery.ListFor("SUMMON", "zone:The Barrens")) do
+      if offer.provider == provider then
+        return offer
+      end
+    end
+    return nil
+  end
+  -- Build a D advert from a field table (dossier field numbers), with
+  -- the F1 full-advert defaults; trailing empty fields are omitted, as
+  -- the wire permits.
+  local function BuildD(over)
+    local f = {}
+    for i = 1, 35 do
+      f[i] = ""
+    end
+    f[1] = "Ratchet"
+    f[2] = "1456"
+    f[3] = "512"
+    f[4] = "487"
+    f[5] = "10000"
+    f[7] = "open"
+    f[10] = "H"
+    f[11] = "4.2.0"
+    if over then
+      for k, v in pairs(over) do
+        f[k] = v
+      end
+    end
+    local last = 35
+    while last > 1 and f[last] == "" do
+      last = last - 1
+    end
+    local parts = { "D", "1" }
+    for i = 1, last do
+      parts[#parts + 1] = f[i]
+    end
+    return table.concat(parts, "~")
+  end
+
+  check(PP.Bridge.Enabled() == true, "bridge: on by default (7.15)")
+  check(PP.Bridge.WalkName(1) == "WuberRideH"
+    and PP.Bridge.WalkName(13) == "WuberRideH2",
+    "bridge: walk names follow the documented ladder (1.2)")
+
+  -- (a) Valid adverts become ordinary offers, fares exact, 0 included.
+  -- Fixtures F1, F2, F3 from BRIDGE.md section 9, verbatim.
+  BReceive("D~1~Ratchet~1456~512~487~10000~~open~1~5~H~4.2.0~star~2~1~CAMWOW EU5 Realm 5 PvE~1~~~1~~120~37~Back in 5~~~5234567~1~~B~~~B6939",
+    "CHANNEL", "Bea Stone")
+  local beaOffer = BBarrensOffer("Bea Stone")
+  check(beaOffer ~= nil and beaOffer.fare == 10000 and beaOffer.confidence == 0,
+    "bridge: a full advert (F1) becomes a first-hand offer at the exact fare")
+  BReceive("D~1~Ratchet~1456~512~487~5000~~open", "CHANNEL", "Cy Vale")
+  local cyOffer = BBarrensOffer("Cy Vale")
+  check(cyOffer ~= nil and cyOffer.fare == 5000,
+    "bridge: a minimal advert (F2) is kept at 5000, no floor applied by us")
+  BReceive("D~1~Ratchet~1456~512~487~0~~open~~~~2.9.31", "CHANNEL", "Wren Ash")
+  local wrenOffer = BBarrensOffer("Wren Ash")
+  check(wrenOffer ~= nil and wrenOffer.fare == 0,
+    "bridge: a free Wyft-dialect advert (F3) becomes a 0-copper offer")
+
+  -- The order number is honoured: an overtaken copy is stale (4.1).
+  BReceive(BuildD({ [26] = "100" }), "CHANNEL", "Olga Renn")
+  BReceive(BuildD({ [26] = "99", [5] = "1" }), "CHANNEL", "Olga Renn")
+  local olgaOffer = BBarrensOffer("Olga Renn")
+  check(olgaOffer ~= nil and olgaOffer.fare == 10000,
+    "bridge: an advert overtaken by a later order number is dropped as stale")
+
+  -- (b) Malformed traffic is dropped and counted, never acted on.
+  local malformedB = PP.Bridge.Diagnostics.malformed
+  local droppedB = PP.Bridge.Diagnostics.dropped
+  BReceive("D~2~Ratchet~1456~512~487~10000~~open", "CHANNEL", "Proto Pete")
+  check(BBarrensOffer("Proto Pete") == nil
+    and PP.Bridge.Diagnostics.dropped == droppedB + 1,
+    "bridge: a newer protocol number is dropped, never errored on (1.1)")
+  BReceive("D~1~" .. string.rep("x", 300), "CHANNEL", "Proto Pete")
+  check(PP.Bridge.Diagnostics.malformed == malformedB + 1,
+    "bridge: an oversized frame is malformed and dropped")
+  BReceive(BuildD({ [5] = "abc" }), "CHANNEL", "Bad Price")
+  check(BBarrensOffer("Bad Price") == nil
+    and PP.Bridge.Diagnostics.malformed == malformedB + 2,
+    "bridge: a non-numeric fare is malformed and creates no offer")
+  BReceive(BuildD({ [10] = "X" }), "CHANNEL", "Bad Faction")
+  check(BBarrensOffer("Bad Faction") == nil
+    and PP.Bridge.Diagnostics.malformed == malformedB + 3,
+    "bridge: a garbled faction field is malformed")
+  BReceive(BuildD({ [10] = "A" }), "CHANNEL", "Other Faction")
+  check(BBarrensOffer("Other Faction") == nil,
+    "bridge: an advert for the other faction is not translated")
+  local unmappedB = PP.Bridge.Diagnostics.unmapped
+  BReceive(BuildD({ [1] = "Nowhereville" }), "CHANNEL", "Lost Larry")
+  check(BBarrensOffer("Lost Larry") == nil
+    and PP.Bridge.Diagnostics.unmapped == unmappedB + 1,
+    "bridge: an unmapped place name is dropped and counted, never guessed")
+
+  -- Route rules (1.7): adverts do not count from guild chat; booking
+  -- kinds count only by whisper.
+  local droppedR = PP.Bridge.Diagnostics.dropped
+  BReceive(BuildD(), "GUILD", "Guild Gary")
+  check(BBarrensOffer("Guild Gary") == nil
+    and PP.Bridge.Diagnostics.dropped == droppedR + 1,
+    "bridge: an advert arriving on guild chat is dropped")
+  BReceive("R~1~AbCdEf~Ratchet~10000", "CHANNEL", "Rob Fen")
+  check(PP.Bridge.incoming["AbCdEf"] == nil
+    and PP.Bridge.Diagnostics.dropped == droppedR + 2,
+    "bridge: a booking request on a channel is dropped (whisper only)")
+
+  -- A sign-off removes the driver (F4).
+  BReceive(BuildD(), "CHANNEL", "Dee Lark")
+  check(BBarrensOffer("Dee Lark") ~= nil, "bridge: advert heard before sign-off")
+  BReceive("X~1", "CHANNEL", "Dee Lark")
+  check(BBarrensOffer("Dee Lark") == nil,
+    "bridge: a sign-off (F4) withdraws the offer")
+
+  -- Gossip (F9) suggests names and nothing more: no offers, no contact.
+  OUTBOX = {}
+  BReceive("K~1~Bea Stone:4~Cy Vale~Dee Lark:12", "WHISPER", "Gossip Gary")
+  BFlush(6)
+  local gossiped = BBarrensOffer("Dee Lark") ~= nil
+  local contactedGossip = false
+  for _, msg in ipairs(OUTBOX) do
+    if msg.prefix == "WUBER" and msg.channel == "WHISPER"
+      and (msg.target == "Bea Stone" or msg.target == "Cy Vale"
+        or msg.target == "Dee Lark") then
+      contactedGossip = true
+    end
+  end
+  check(not gossiped and not contactedGossip,
+    "bridge: gossip creates no offers and contacts nobody (4.4)")
+
+  -- (c) The poison is dropped by construction (BRIDGE.md 7).
+  local ignoredB = PP.Bridge.Diagnostics.ignored
+  BReceive("VG~1~2~a91f~12345.abcdefghij~klmnopqrstuv", "WHISPER", "Vig Vic")
+  check(BBarrensOffer("Vig Vic") == nil
+    and PP.Bridge.Diagnostics.ignored == ignoredB + 1,
+    "bridge: a VIG proof (F13) is dropped on sight")
+  BReceive(BuildD({ [25] = "1", [34] = "1", [5] = "7000" }),
+    "CHANNEL", "Claim Clara")
+  local claraOffer = BBarrensOffer("Claim Clara")
+  check(claraOffer ~= nil and claraOffer.fare == 7000,
+    "bridge: VIG claim flags on an advert are ignored; the summon content stands")
+  local noticeDayB = PP.DB.versionNoticeDay
+  BReceive(BuildD({ [11] = "9.9.9" }), "CHANNEL", "Hype Hank")
+  check(PP.DB.versionReports["9.9.9"] == nil
+    and PP.DB.versionNoticeDay == noticeDayB,
+    "bridge: version fields on the bridge wire are never acted on (7.14)")
+
+  -- (e) My own advert: documented field layout, exact fare, order
+  -- number present and increasing. (My offer here is the Stormwind
+  -- summon at 0 copper left open by the fares section.)
+  OUTBOX = {}
+  PP.Bridge.SendAdvert()
+  BFlush(4)
+  local myAdv = BFind("D")
+  check(myAdv ~= nil and myAdv[3] == "Stormwind City" and myAdv[7] == "0"
+    and myAdv[9] == "open",
+    "bridge: my advert names my place and carries my fare exactly (0 included)")
+  check(myAdv ~= nil and tonumber(myAdv[28]) ~= nil and myAdv[29] == "1",
+    "bridge: my advert carries an order number and my channel place")
+  local firstOrder = myAdv and tonumber(myAdv[28])
+  PP.Bridge.SendAdvert()
+  BFlush(4)
+  local secondAdv = nil
+  for _, msg in ipairs(OUTBOX) do
+    if msg.prefix == "WUBER" and PP.Split(msg.payload, "~")[1] == "D" then
+      secondAdv = PP.Split(msg.payload, "~")
+    end
+  end
+  check(secondAdv ~= nil and firstOrder ~= nil
+    and tonumber(secondAdv[28]) > firstOrder,
+    "bridge: order numbers increase per advert (4.1)")
+  -- Closing my offer signs off the walk with a bare X~1 (F4 shape).
+  OUTBOX = {}
+  PP.State.SetOfferState("CLOSED")
+  BFlush(4)
+  local signoff, signoffMsg = BFind("X")
+  check(signoff ~= nil and signoffMsg.payload == "X~1",
+    "bridge: closing my offer sends the bare sign-off")
+
+  -- A question is answered with my advert by whisper; the VIG-proof
+  -- request riding on it (F7) is dropped with the rest of the claims.
+  PP.State.SetOffer("SUMMON", "zone:Stormwind City", 5000)
+  PP.State.SetOfferState("OPEN")
+  OUTBOX = {}
+  BReceive("Q~1~1~~~~~~4.2.0~a1b2~B6939~~1", "WHISPER", "Quiz Quinn")
+  BFlush(4)
+  check(BFind("D", "Quiz Quinn") ~= nil
+    and PP.DB.versionReports["4.2.0"] == nil,
+    "bridge: a question (F7) is answered; its proof request is ignored")
+  PP.State.SetOfferState("CLOSED")
+  BFlush(2)
+
+  -- The channel budget: at most 6 channel messages per rolling minute
+  -- (1.6). Seven questions are queued; six go, the seventh waits out
+  -- the window.
+  PP.Bridge.Tick(61) -- let earlier channel stamps age out of the window
+  OUTBOX = {}
+  for _ = 1, 7 do
+    PP.Bridge.AskChannel()
+  end
+  PP.Bridge.Tick(0)
+  PP.Bridge.Tick(1)
+  PP.Bridge.Tick(1)
+  PP.Bridge.Tick(1)
+  check(BCount("Q") == 6 and PP.Bridge.Queued() == 1,
+    "bridge: the channel budget holds the seventh message in the minute")
+  PP.Bridge.Tick(61)
+  check(BCount("Q") == 7 and PP.Bridge.Queued() == 0,
+    "bridge: the held message goes once the window rolls")
+
+  -- (f) A full booking round trip against a scripted peer (F10 shapes),
+  -- rider side first. Bea Stone's F1 advert above is the entry point.
+  OUTBOX = {}
+  check(PP.Bridge.Request("Bea Stone") == true, "bridge: request starts")
+  BFlush(4)
+  local rParts = BFind("R", "Bea Stone")
+  check(rParts ~= nil and rParts[4] == "Ratchet" and rParts[5] == "10000",
+    "bridge: R repeats the destination exactly as advertised, at the exact fare")
+  local rideId = rParts and rParts[3]
+  BReceive("A~1~" .. rideId .. "~10000~240", "WHISPER", "Bea Stone")
+  check(PP.Bridge.MyRide() ~= nil and PP.Bridge.MyRide().phase == "ACTIVE",
+    "bridge: the driver's A activates the ride")
+  BReceive("S~1~" .. rideId .. "~invited~Bea Stone", "WHISPER", "Bea Stone")
+  BReceive("P~1~" .. rideId .. "~2~300", "WHISPER", "Bea Stone")
+  BReceive("S~1~" .. rideId .. "~summoning~Bea Stone", "WHISPER", "Bea Stone")
+  check(PP.Bridge.MyRide().stage == "summoning",
+    "bridge: stages move the ride forward")
+  OUTBOX = {}
+  check(PP.Bridge.NotifySummonAccepted() == true, "bridge: summon taken")
+  BFlush(4)
+  check(BFind("Y", "Bea Stone") ~= nil, "bridge: Y reports the taken summon")
+  ZONE = "The Barrens"
+  OUTBOX = {}
+  check(PP.Bridge.ConfirmArrival() == true, "bridge: arrival can be confirmed")
+  BFlush(4)
+  check(BFind("L", "Bea Stone") ~= nil, "bridge: L reports the landing")
+  BReceive("S~1~" .. rideId .. "~arrived~Bea Stone", "WHISPER", "Bea Stone")
+  BReceive("S~1~" .. rideId .. "~paid~Bea Stone", "WHISPER", "Bea Stone")
+  check(PP.Bridge.MyRide() == nil, "bridge: the paid stage closes the ride")
+  local bridgeTrip = PP.DB.trips[#PP.DB.trips]
+  check(bridgeTrip ~= nil and bridgeTrip.name == "Bea Stone"
+    and bridgeTrip.fare == 10000 and bridgeTrip.result == "COMPLETED",
+    "bridge: the completed trip is in my local trip log (7.13)")
+  OUTBOX = {}
+  PP.Bridge.RateLast(5)
+  BFlush(4)
+  local tParts = BFind("T", "Bea Stone")
+  check(tParts ~= nil and tParts[3] == rideId and tParts[4] == "5"
+    and PP.State.MyRatingFor("Bea Stone") == 5,
+    "bridge: rating is stored locally and sent on the wire (T)")
+  ZONE = "Stormwind City"
+
+  -- An accept naming more than the advertised fare is rejected with a
+  -- cancel (4.5); the fare confirmed is the fare owed.
+  OUTBOX = {}
+  PP.Bridge.Request("Bea Stone")
+  BFlush(4)
+  local r2 = BFind("R", "Bea Stone")
+  BReceive("A~1~" .. r2[3] .. "~20000~240", "WHISPER", "Bea Stone")
+  BFlush(4)
+  check(PP.Bridge.MyRide() == nil and BFind("C", "Bea Stone") ~= nil,
+    "bridge: an over-fare accept is rejected and the ride cancelled")
+
+  -- A decline is a let-down on this client only (R5), as natively.
+  OUTBOX = {}
+  PP.Bridge.Request("Bea Stone")
+  BFlush(4)
+  local r3 = BFind("R", "Bea Stone")
+  BReceive("N~1~" .. r3[3] .. "~price", "WHISPER", "Bea Stone")
+  check(PP.Bridge.MyRide() == nil and PP.State.IsLetDown("Bea Stone"),
+    "bridge: a decline ends the ride and records my let-down (R5)")
+
+  -- Driver side: an incoming request waits for the player's own accept
+  -- -- nothing is answered automatically (SPEC 5.3, 7.13).
+  ZONE = "The Barrens"
+  PP.State.SetOffer("SUMMON", "zone:The Barrens", 10000)
+  PP.State.SetOfferState("OPEN")
+  OUTBOX = {}
+  BReceive("R~1~xKqPzA~Ratchet~10000~1~12~4.2.0", "WHISPER", "Rob Fen")
+  BFlush(4)
+  check(PP.Bridge.incoming["xKqPzA"] ~= nil and BFind("A", "Rob Fen") == nil,
+    "bridge: an incoming request is NOT auto-accepted")
+  PP.Bridge.Accept("xKqPzA")
+  BFlush(4)
+  local aParts = BFind("A", "Rob Fen")
+  check(aParts ~= nil and aParts[4] == "10000",
+    "bridge: my accept sends A at the ride's fare")
+  BReceive("Y~1~xKqPzA", "WHISPER", "Rob Fen")
+  BReceive("L~1~xKqPzA", "WHISPER", "Rob Fen")
+  local driverTrip = PP.DB.trips[#PP.DB.trips]
+  check(driverTrip ~= nil and driverTrip.name == "Rob Fen"
+    and driverTrip.result == "COMPLETED",
+    "bridge: a rider's landing logs the trip on the driver's side too")
+  PP.Bridge.SendStage("xKqPzA", "done")
+  BFlush(4)
+  local sParts = BFind("S", "Rob Fen")
+  check(sParts ~= nil and sParts[4] == "done"
+    and PP.Bridge.incoming["xKqPzA"] == nil,
+    "bridge: the done stage closes the driver's ride")
+  -- A decline by hand, and the wire's 30-second auto-decline.
+  BReceive("R~1~AbCdEf~Ratchet~10000~0~~4.2.0", "WHISPER", "Rob Fen")
+  PP.Bridge.Decline("AbCdEf")
+  BFlush(4)
+  local nParts = BFind("N", "Rob Fen")
+  check(nParts ~= nil and nParts[4] == "busy",
+    "bridge: declining sends N with a documented reason")
+  OUTBOX = {}
+  BReceive("R~1~QwErTy~Ratchet~10000", "WHISPER", "Rob Fen")
+  PP.Bridge.incoming["QwErTy"].receivedAt = CLOCK - (30 + 1)
+  PP.Bridge.Tick(0)
+  BFlush(4)
+  local autoN = BFind("N", "Rob Fen")
+  check(autoN ~= nil and autoN[4] == "busy"
+    and PP.Bridge.incoming["QwErTy"] == nil,
+    "bridge: an unanswered request is declined N busy at 30 s (wire flow)")
+  PP.State.SetOfferState("CLOSED")
+  BFlush(2)
+  ZONE = "Stormwind City"
+
+  -- (d) The switch: off means total silence -- nothing processed,
+  -- nothing sent, no requests started.
+  PP.Bridge.SetEnabled(false)
+  check(PP.Bridge.Enabled() == false, "bridge: the switch turns it off")
+  OUTBOX = {}
+  BReceive(BuildD(), "CHANNEL", "New Ned")
+  check(BBarrensOffer("New Ned") == nil,
+    "bridge: while off, adverts are not even processed")
+  PP.State.SetOffer("SUMMON", "zone:Stormwind City", 0)
+  PP.State.SetOfferState("OPEN")
+  check(PP.Bridge.SendAdvert() == false
+    and PP.Bridge.Request("Bea Stone") == false,
+    "bridge: while off, nothing can be queued or requested")
+  BFlush(4)
+  local anyBridgeSend = false
+  for _, msg in ipairs(OUTBOX) do
+    if msg.prefix == "WUBER" then
+      anyBridgeSend = true
+    end
+  end
+  check(not anyBridgeSend, "bridge: while off, the wire stays silent")
+  PP.Bridge.SetEnabled(true)
+  check(PP.Bridge.Enabled() == true, "bridge: the switch turns it back on")
+  PP.State.SetOfferState("CLOSED")
+else
+  io.write("skip - bridge section (module not loaded)\n")
+end
 
 -- ---------------------------------------------------------------------------
 

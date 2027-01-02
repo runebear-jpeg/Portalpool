@@ -16,5 +16,6 @@ Net\Rank.lua
 Net\Discovery.lua
 Net\Booking.lua
 Net\Version.lua
+Net\Bridge.lua
 UI\Main.lua
 Bootstrap.lua
